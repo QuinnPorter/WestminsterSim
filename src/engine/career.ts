@@ -1672,6 +1672,12 @@ function roleNoun(officeId: OfficeId, inGov: boolean): string {
   return 'a junior role';
 }
 
+/** is `to` a promotion from `from`: a higher rank, or a great office from a lesser one */
+function isStepUp(from: OfficeId, to: OfficeId): boolean {
+  return OFFICES[to].tier > OFFICES[from].tier
+    || (OFFICES[to].tier === OFFICES[from].tier && isGreatOffice(to) && !isGreatOffice(from));
+}
+
 export type FormationFate = 'retained' | 'moved' | 'promoted' | 'sacked' | 'broughtIn' | 'none';
 
 /** When a new NPC leader forms their government, decide what becomes of the player,
@@ -1698,7 +1704,7 @@ export function decideFormationFate(state: GameState, rng: Rng): { fate: Formati
       // strong: usually retained, occasionally promoted into a bigger job
       if (rng.chance(0.3)) {
         const target = nextOfficeFor(state, rng);
-        if (target && target !== cur) return { fate: 'promoted', officeId: target };
+        if (target && target !== cur) return { fate: isStepUp(cur, target) ? 'promoted' : 'moved', officeId: target };
       }
       return { fate: 'retained' };
     }

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { createNewGame } from '../newGame';
 import {
-  applyElectionAftermath, openLeadershipVacancy, reconcileBenchSeats, resolveForcedChoice, resolveNpcLeadership,
+  applyElectionAftermath, decideFormationFate, giveOffice, openLeadershipVacancy, reconcileBenchSeats, resolveForcedChoice, resolveNpcLeadership,
 } from '../career';
+import { OFFICES, isGreatOffice } from '../../data/offices';
 import { DrawnCard, ElectionResult, GameState, PartyId } from '../../types/game';
 import { Rng } from '../rng';
 
@@ -79,6 +80,26 @@ describe('a rising third party keeps the leader it elected', () => {
     g.characters[characterId].officeId = null;
     election(g, 1, 'con', { con: 360, ld: 150, lab: 90 });
     expect(g.government.loId).toBe(characterId);
+  });
+});
+
+describe('a new leader only calls a real step up a promotion', () => {
+  it.each(['sos_treasury', 'sos_health', 'min_health'])('from %s', (from) => {
+    const g = makeGame('lab');
+    g.player.stats.partyStanding = 80;
+    g.player.stats.competence = 80;
+    giveOffice(g, new Rng(1), from, 'appointed');
+    const rng = new Rng(2);
+    const seen = new Set<string>();
+    for (let i = 0; i < 3000; i++) {
+      const { fate, officeId } = decideFormationFate(g, rng);
+      seen.add(fate);
+      if (fate !== 'promoted') continue;
+      const up = OFFICES[officeId!].tier > OFFICES[from].tier;
+      expect(up || (isGreatOffice(officeId!) && !isGreatOffice(from))).toBe(true);
+    }
+    expect(seen.has('moved')).toBe(true);
+    expect(seen.has('promoted')).toBe(from !== 'sos_treasury');
   });
 });
 
