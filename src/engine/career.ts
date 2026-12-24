@@ -689,7 +689,9 @@ function reconcileFrontbenches(state: GameState, rng: Rng, playerWonSeat: boolea
   } else {
     const lo = state.characters[state.government.loId];
     if (state.government.loId === 'player' || !lo || !lo.active || lo.partyId !== oppParty) {
-      state.government.loId = newFrontbencher(state, rng, oppParty, 'leader').id;
+      // the leader the party already has: a third party that rises brings its own
+      state.government.loId = sittingLeader(state, oppParty)?.id
+        ?? newFrontbencher(state, rng, oppParty, 'leader').id;
     }
     recordLoChange(state, state.government.loId);
     // the player may have stayed a party leader while their party slipped OUT of the
@@ -704,6 +706,60 @@ function reconcileFrontbenches(state: GameState, rng: Rng, playerWonSeat: boolea
         kind: 'roleChange', arena: state.arena ?? 'uk', date: state.day, officeId: 'leader', how: 'continued',
         roleSide: 'minor', partyId: state.player.partyId,
       });
+    }
+  }
+  followOwnLeader(state, rng);
+  reconcileBenchSeats(state, rng);
+}
+
+/** The NPC who leads a party now, or undefined where nobody has been named. For
+ *  the player's own party that is whoever they have been serving under. */
+function sittingLeader(state: GameState, party: PartyId): Character | undefined {
+  const own = party === state.player.partyId
+    ? state.characters[getRelationship(state, 'leader')?.characterId ?? ''] : undefined;
+  if (own?.active && own.partyId === party) return own;
+  const named = Object.values(state.characters).find(
+    (c) => c.active && c.partyId === party && c.officeId === 'leader' && c.id !== 'player');
+  if (named || own?.partyId !== party) return named;
+  // still the leader the player sees, though marked as retired (an older build could
+  // retire the winner of a contest)
+  own.active = true;
+  own.officeId = 'leader';
+  return own;
+}
+
+/** keep the player's "leader" relationship on the person who leads their party, when
+ *  that party is the government or the official opposition */
+function followOwnLeader(state: GameState, rng: Rng): void {
+  if (playerIsLeader(state)) return;
+  const { governingParty, oppositionParty, pmId, loId } = state.government;
+  const party = state.player.partyId;
+  const leader = state.characters[party === governingParty ? pmId : party === oppositionParty ? loId : ''];
+  if (!leader?.active || leader.partyId !== party || getRelationship(state, 'leader')?.characterId === leader.id) return;
+  replaceLeader(state, leader.id, rng.int(-5, 5));
+}
+
+/** Hand on any front-bench seat whose holder has gone: the player after losing the
+ *  job (a coup can take the leadership from a coalition partner who also ran a
+ *  department), a character who has left politics, or a minister now leading their
+ *  party. Jobs are lost by many routes, so this is checked every turn. */
+export function reconcileBenchSeats(state: GameState, rng: Rng): void {
+  const gv = state.government;
+  for (const side of ['cabinet', 'shadowCabinet'] as const) {
+    for (const post of gv[side]) {
+      const holder = state.characters[post.characterId];
+      const isPlayer = post.characterId === 'player';
+      const stands = isPlayer
+        ? state.player.officeId === post.officeId
+          // a junior partner's leader runs a department while holding the office 'leader'
+          || (playerIsLeader(state) && (!!gv.executive || gv.coalitionPartner === state.player.partyId))
+        : !!holder?.active && (!!gv.executive || (holder.id !== gv.pmId && holder.id !== gv.loId));
+      if (stands) continue;
+      const party = isPlayer ? state.player.partyId : holder?.partyId;
+      post.characterId = newFrontbencher(state, rng,
+        side === 'shadowCabinet' ? gv.oppositionParty
+          : party && inGovernmentBloc(state, party) ? party : gv.governingParty,
+        post.officeId).id;
     }
   }
 }
@@ -1616,6 +1672,12 @@ function roleNoun(officeId: OfficeId, inGov: boolean): string {
   return 'a junior role';
 }
 
+/** is `to` a promotion from `from`: a higher rank, or a great office from a lesser one */
+function isStepUp(from: OfficeId, to: OfficeId): boolean {
+  return OFFICES[to].tier > OFFICES[from].tier
+    || (OFFICES[to].tier === OFFICES[from].tier && isGreatOffice(to) && !isGreatOffice(from));
+}
+
 export type FormationFate = 'retained' | 'moved' | 'promoted' | 'sacked' | 'broughtIn' | 'none';
 
 /** When a new NPC leader forms their government, decide what becomes of the player,
@@ -1642,7 +1704,7 @@ export function decideFormationFate(state: GameState, rng: Rng): { fate: Formati
       // strong: usually retained, occasionally promoted into a bigger job
       if (rng.chance(0.3)) {
         const target = nextOfficeFor(state, rng);
-        if (target && target !== cur) return { fate: 'promoted', officeId: target };
+        if (target && target !== cur) return { fate: isStepUp(cur, target) ? 'promoted' : 'moved', officeId: target };
       }
       return { fate: 'retained' };
     }
@@ -1900,11 +1962,13 @@ function pickContestCandidates(state: GameState, rng: Rng, party: PartyId): stri
   }
 
   // your long-standing rival recurs as an antagonist: force them into the field
-  // (if they're an active colleague in this party) so the same name keeps coming back
+  // (if they're an active colleague in this party) so the same name keeps coming back,
+  // unless they are the leader being replaced
   const rivalId = getRelationship(state, 'rival')?.characterId;
   if (
     rivalId && rivalId !== 'player' && state.characters[rivalId]?.active &&
-    state.characters[rivalId]?.partyId === party && !ids.includes(rivalId)
+    state.characters[rivalId]?.partyId === party && !ids.includes(rivalId) &&
+    state.characters[rivalId]?.officeId !== 'leader'
   ) {
     ids.unshift(rivalId);
     if (ids.length > fieldSize) ids.length = fieldSize;
@@ -2623,7 +2687,7 @@ export function resolveNpcLeadership(
     Object.values(state.characters).find(
       (c) => c.active && c.partyId === party && c.officeId === 'leader' && c.id !== winner.id
     )?.id;
-  if (oldLeaderId && oldLeaderId !== 'player' && state.characters[oldLeaderId]) {
+  if (oldLeaderId && oldLeaderId !== 'player' && oldLeaderId !== winner.id && state.characters[oldLeaderId]) {
     state.characters[oldLeaderId].active = false;
     state.characters[oldLeaderId].officeId = null;
   }
@@ -2673,6 +2737,9 @@ export function resolveNpcLeadership(
       state.player.flags._npcLeaderReshuffleBy = state.day + rng.int(3, 12);
     }
   }
+
+  // neither the old leader nor the new one keeps a department
+  reconcileBenchSeats(state, rng);
 
   // a new NPC leader forms their own government: a heterogeneous remaking of the front
   // bench — some kept, some promoted or moved sideways, some dropped, some fresh faces.
@@ -2878,6 +2945,7 @@ function makePlayerLeader(state: GameState, rng: Rng, opts: { softMandate?: bool
   }
   const rel = getRelationship(state, 'leader');
   if (rel) rel.characterId = 'player';
+  reconcileBenchSeats(state, rng);
 }
 
 // ---------- elections: government formation & aftermath ----------
@@ -3515,10 +3583,7 @@ function recomputeOpposition(state: GameState, rng: Rng): void {
       // a coalition) — they ARE the Leader of the Opposition again, not a minted NPC
       newLo = 'player';
     } else {
-      const existing = Object.values(state.characters).find(
-        (c) => c.active && c.partyId === opp && c.officeId === 'leader' && c.id !== 'player'
-      );
-      newLo = existing ? existing.id : newFrontbencher(state, rng, opp, 'leader').id;
+      newLo = (sittingLeader(state, opp) ?? newFrontbencher(state, rng, opp, 'leader')).id;
     }
   }
   state.government.oppositionParty = opp;
@@ -3532,6 +3597,7 @@ function recomputeOpposition(state: GameState, rng: Rng): void {
   }
   state.government.loId = newLo;
   recordLoChange(state, state.government.loId);
+  followOwnLeader(state, rng);
 }
 
 /** seat the player-leader of a JUNIOR coalition partner: the senior party's leader
@@ -6381,6 +6447,7 @@ export function resolveForcedChoice(
           gain('profile', 12, 'Profile');
           gain('partyStanding', 6, 'Standing');
           finalist.active = false;
+          reconcileBenchSeats(state, rng);
           const leaderRole = playerLeaderRole(state);
           const closer = leaderRole === 'pm' ? ' You walk into Number 10 by default.'
             : leaderRole === 'lo' ? ' You lead the opposition, handed the job in the strangest of ways.' : '';
@@ -8036,9 +8103,7 @@ export function sackMinisterCore(state: GameState, rng: Rng, officeId: OfficeId,
 function partyLeaderId(state: GameState, rng: Rng, party: PartyId): string {
   if (party === state.government.governingParty) return state.government.pmId;
   if (party === state.government.oppositionParty) return state.government.loId;
-  const existing = Object.values(state.characters).find(
-    (c) => c.active && c.partyId === party && c.officeId === 'leader'
-  );
+  const existing = sittingLeader(state, party);
   if (existing) return existing.id;
   const fresh = generateCharacter(rng, usedNamesOf(state), {
     partyId: party, officeId: 'leader', minAge: 42, maxAge: 64,
@@ -8101,9 +8166,7 @@ function snapshotMentor(state: GameState): Mentor {
 /** an active non-player leader for a party, generating one if the seat is empty
  *  (the player held the leadership and is now leaving the stage). */
 function npcSuccessorLeader(state: GameState, rng: Rng, party: PartyId): string {
-  const existing = Object.values(state.characters).find(
-    (c) => c.active && c.partyId === party && c.id !== 'player' && c.officeId === 'leader'
-  );
+  const existing = sittingLeader(state, party);
   if (existing) return existing.id;
   const fresh = generateCharacter(rng, usedNamesOf(state), {
     partyId: party, officeId: 'leader', minAge: 45, maxAge: 64,
