@@ -113,10 +113,13 @@ export function timelineRowsFromHistory(
   const committee: TimelineRow[] = buildCommitteeSpans(history).map((c) => ({
     title: committeeChairTitle(c.dept, c.arena), start: c.start, end: close(c.end),
   }));
+  const equalities: TimelineRow[] = pairSpans(history, 'equalitiesBrief', (e) => ({ label: e.label })).map((s) => ({
+    title: s.label ?? 'Minister for Women and Equalities', start: s.start, end: close(s.end),
+  }));
   const mayoral: TimelineRow[] = mayorSpans(history).map((m) => ({
     title: m.label, start: m.start, end: close(m.end),
   }));
-  return [...office, ...deputy, ...committee, ...mayoral].sort((a, b) => b.start - a.start);
+  return [...office, ...deputy, ...committee, ...equalities, ...mayoral].sort((a, b) => b.start - a.start);
 }
 
 /** the live career timeline. Once the career is over, an office still "open" ended

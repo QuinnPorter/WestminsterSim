@@ -238,6 +238,9 @@ export interface Player {
    *  alongside being a member: a Commons select committee, a Holyrood or Senedd
    *  committee, an Assembly statutory committee); null/undefined when none */
   committeeChair?: DepartmentId | null;
+  /** Minister for Women and Equalities, held on top of a departmental job. It
+   *  goes with that job, on that side of the House, and ends when either does. */
+  equalitiesBrief?: { officeId: OfficeId; inGov: boolean };
   /** rebellions in the current parliament */
   rebellionCount: number;
   /** story flags set by cards. String values are used by a few flags that stash a
@@ -351,6 +354,9 @@ export interface GovernmentState {
   /** which deputy title the current deputy holds: Deputy Prime Minister, First
    *  Secretary of State, or Northern Ireland's deputy First Minister */
   deputyTitle?: 'dpm' | 'firstSec' | 'dfm';
+  /** the Prime Minister for whom it has been decided whether there is a Chief
+   *  Secretary to the Prime Minister: the post is personal to each of them */
+  pmChiefSecDecidedFor?: string;
   /** Northern Ireland only: the Executive the Assembly's parties sit in by
    *  right. `governingParty` is the First Minister's party and
    *  `coalitionPartner` the deputy First Minister's; the other ministries are
@@ -505,6 +511,8 @@ export type HistoryEntry =
   | { kind: 'committeeTenure'; date: GameDay; action: 'start' | 'end'; dept: DepartmentId;
       /** the chamber the committee sits in; absent on older entries, which are all Westminster */
       arena?: ArenaId }
+  /** the Women and Equalities brief held on top of a job: its own timeline track */
+  | { kind: 'equalitiesBrief'; date: GameDay; action: 'start' | 'end'; label?: string }
   /** a spell as a directly elected mayor: its own timeline track. The end entry
    *  carries the mayoral elections won in the spell. */
   | { kind: 'mayoralty'; date: GameDay; action: 'start' | 'end'; mayoralty: string; label: string; electionsWon?: number }
