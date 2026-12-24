@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArenaId, AvatarConfig, BackgroundId, CauseId, DevolvedArenaId, Era, Gender, PartyId, RegionId,
+  ArenaId, AvatarConfig, BackgroundId, CauseId, DevolvedArenaId, Era, Gender, PartyId, RegionId, Wing,
 } from '../types/game';
 import { useGameStore } from '../store/gameStore';
 import { useUiStore } from '../store/uiStore';
 import { CauseGrid, toggleCause as toggleCauseList, MAX_CAUSES } from '../components/CauseGrid';
+import { WingPicker } from '../components/WingPicker';
+import { hasWings } from '../engine/wings';
 import { PARTIES, partyNameIn, playablePartiesFor, populistPartyForEra } from '../data/parties';
 import { PLAYER_REGIONS, REGIONS } from '../data/regions';
 import { BACKGROUND_IDS, BACKGROUNDS } from '../data/backgrounds';
@@ -105,6 +107,7 @@ export function NewCareerScreen() {
   );
   const [background, setBackground] = useState<BackgroundId>('teacher');
   const [causes, setCauses] = useState<CauseId[]>([]);
+  const [wing, setWing] = useState<Wing>('centre');
   const [avatar, setAvatar] = useState<AvatarConfig>(() =>
     randomAvatar(new Rng((Math.random() * 0xffffffff) >>> 0))
   );
@@ -158,6 +161,7 @@ export function NewCareerScreen() {
   const finish = () => {
     const input = {
       name: name.trim(), gender, age, region, background, partyId, avatar, era, causes,
+      ...(hasWings(partyId) ? { wing } : {}),
       ...(arena === 'uk' ? {} : { arena, devolvedElection }),
       // a protégé who chose to stand somewhere other than the mentor's seat
       ...(protege && region !== protege.homeRegion ? { byElectionRegion: region } : {}),
@@ -402,6 +406,13 @@ export function NewCareerScreen() {
       {stepName === 'Agenda' && (
         <div className="fade-in">
           <h2 className="nc-h">What do you stand for?</h2>
+          {hasWings(partyId) && (
+            <>
+              <label className="nc-label">Your wing of the party</label>
+              <WingPicker value={wing} onChange={setWing} />
+              <label className="nc-label">Your causes</label>
+            </>
+          )}
           <p className="nc-hint" style={{ marginTop: 0 }}>
             Choose up to three causes to champion. They colour your story — and tilt you,
             a little, toward the briefs that fit. {causes.length}/{MAX_CAUSES} chosen.

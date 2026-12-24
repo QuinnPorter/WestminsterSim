@@ -68,6 +68,25 @@
   font-weight: 600;
 }
 
+/* the leader's wing of the party, and which way their team leans */
+.cab-wing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  white-space: nowrap;
+  margin-top: 4px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.cab-wing-tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+
 /* clickable PM title → opens the succession modal */
 .cab-title-link {
   display: inline-flex;

@@ -12,6 +12,8 @@ import { Avatar } from '../avatar/Avatar';
 import { tap } from '../native/haptics';
 import { executiveInBeing, hasOfficialOpposition } from '../engine/executive';
 import { formatMonthYear } from '../engine/clock';
+import { BenchLean, benchLean, wingOf, wingOfId } from '../engine/wings';
+import { WING_LABEL } from '../components/WingPicker';
 import './CabinetScreen.css';
 
 export function CabinetScreen({ game }: { game: GameState }) {
@@ -68,6 +70,7 @@ export function CabinetScreen({ game }: { game: GameState }) {
           : partyTextColour(game.government.oppositionParty)}
         onReshuffle={canSack ? () => { tap(); reshuffleCabinet(); } : undefined}
         reshuffleDisabled={reshuffleBlocked}
+        lean={benchLean(game, isGov ? 'cabinet' : 'shadowCabinet')}
       />
 
       {sackTarget && (
@@ -156,8 +159,8 @@ export function CabinetScreen({ game }: { game: GameState }) {
   );
 }
 
-function FeaturedMember({ game, characterId, title, onTitleClick, titleColour, onReshuffle, reshuffleDisabled }: {
-  game: GameState; characterId: string; title: string; onTitleClick?: () => void;
+function FeaturedMember({ game, characterId, title, onTitleClick, titleColour, onReshuffle, reshuffleDisabled, lean }: {
+  game: GameState; characterId: string; title: string; onTitleClick?: () => void; lean?: BenchLean | null;
   titleColour?: string; onReshuffle?: () => void; reshuffleDisabled?: boolean;
 }) {
   const isPlayer = characterId === 'player';
@@ -165,6 +168,7 @@ function FeaturedMember({ game, characterId, title, onTitleClick, titleColour, o
   const name = isPlayer ? game.player.name : char?.name ?? '—';
   const avatar = isPlayer ? game.player.avatar : char?.avatar;
   const partyId = isPlayer ? game.player.partyId : char?.partyId ?? 'ind';
+  const wing = wingOfId(game, characterId);
 
   return (
     <div className="card cab-featured">
@@ -185,6 +189,12 @@ function FeaturedMember({ game, characterId, title, onTitleClick, titleColour, o
           </button>
         ) : (
           <div className="cab-featured-title">{title}</div>
+        )}
+        {wing && (
+          <div className="cab-wing">
+            <span className="cab-wing-tag">Party {WING_LABEL[wing].toLowerCase()}</span>
+            {lean && <span>{lean === 'balanced' ? 'Balanced' : `Leans ${lean}`}</span>}
+          </div>
         )}
       </div>
       {onReshuffle && (
@@ -227,11 +237,13 @@ function SackPicker({ game, party, target, onClose, onSack }: {
           </button>
           {pool.map((c) => {
             const loyalty = c.loyalty ?? 0;
+            const candidateWing = wingOf(c);
             return (
               <button key={c.id} className="sack-option" onClick={() => choose(c.id)}>
                 <Avatar config={c.avatar} size={30} partyColour={PARTIES[c.partyId].colour} />
                 <span className="sack-option-name">{c.name}</span>
                 <span className="sack-option-stats">
+                  {candidateWing && <span title="Wing of the party">{WING_LABEL[candidateWing]}</span>}
                   <span title="Competence">{Math.round(c.competence)}</span>
                   <span
                     className={`sack-loyalty${loyalty >= 0 ? ' pos' : ' neg'}`}

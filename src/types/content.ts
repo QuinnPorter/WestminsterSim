@@ -58,6 +58,9 @@ export interface Requirement {
   background?: BackgroundId[];
   /** only fire when the player champions ALL of these causes (for collisions) */
   causesAll?: CauseId[];
+  /** 'leading' → only while the player chairs a party caucus; 'invitable' →
+   *  only while they could be asked to chair their wing's established one */
+  caucus?: 'leading' | 'invitable';
 }
 
 export type CardTrigger =
@@ -65,7 +68,9 @@ export type CardTrigger =
   /** accept a scandal and face the resign-or-cling-on reckoning */
   | 'resignScandal'
   /** the coalition partner walks — break the coalition into a minority */
-  | 'coalitionBreak';
+  | 'coalitionBreak'
+  /** take the chair of the wing's established caucus */
+  | 'takeCaucus';
 
 export interface EffectSpec {
   stats?: Partial<Record<keyof PlayerStats, number>>;
@@ -111,6 +116,9 @@ export interface DecisionCard {
   weight: number;
   cooldownDays: number;
   oncePerCareer?: boolean;
+  /** a dilemma over the party line: drawn a little more often while the player
+   *  and their leader are on opposite wings */
+  wingTension?: boolean;
   /** [min, max] days the clock advances after this card; default [21, 42] */
   advanceDays?: [number, number];
   choices: CardChoice[];

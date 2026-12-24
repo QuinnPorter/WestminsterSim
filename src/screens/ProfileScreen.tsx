@@ -14,6 +14,8 @@ import { CHAMBERS, chamberAt, houseHeading } from '../data/chambers';
 import { canJump, homeNation, jumpPartyOptions, jumpTargets, JUMP_MIN_PROFILE } from '../engine/arena';
 import { arenaPolledParties } from '../engine/polling';
 import { BACKGROUNDS } from '../data/backgrounds';
+import { caucusBlocker, caucusSize, playerWing } from '../engine/wings';
+import { WING_PHRASE } from '../components/WingPicker';
 import { CAUSES_BY_ID } from '../data/causes';
 import { committeeChairTitle } from '../data/committees';
 import { STAT_LABELS } from '../engine/effects';
@@ -116,10 +118,13 @@ export function timelineRowsFromHistory(
   const equalities: TimelineRow[] = pairSpans(history, 'equalitiesBrief', (e) => ({ label: e.label })).map((s) => ({
     title: s.label ?? 'Minister for Women and Equalities', start: s.start, end: close(s.end),
   }));
+  const caucus: TimelineRow[] = pairSpans(history, 'caucusTenure', (e) => ({ name: e.name })).map((s) => ({
+    title: `Chair, ${s.name}`, start: s.start, end: close(s.end),
+  }));
   const mayoral: TimelineRow[] = mayorSpans(history).map((m) => ({
     title: m.label, start: m.start, end: close(m.end),
   }));
-  return [...office, ...deputy, ...committee, ...equalities, ...mayoral].sort((a, b) => b.start - a.start);
+  return [...office, ...deputy, ...committee, ...equalities, ...caucus, ...mayoral].sort((a, b) => b.start - a.start);
 }
 
 /** the live career timeline. Once the career is over, an office still "open" ended
@@ -153,6 +158,8 @@ export function ProfileScreen({ game }: { game: GameState }) {
   const saveStatus = useGameStore((s) => s.saveStatus);
   const requestConfirm = useUiStore((s) => s.requestConfirm);
   const setAgendaEditorOpen = useUiStore((s) => s.setAgendaEditorOpen);
+  const setCaucusOpen = useUiStore((s) => s.setCaucusOpen);
+  const leaveCaucus = useGameStore((s) => s.leaveCaucus);
   const setMentorHistoryOpen = useUiStore((s) => s.setMentorHistoryOpen);
   const jumpChamber = useGameStore((s) => s.jumpChamber);
   const [pickingParty, setPickingParty] = useState(false);
@@ -161,6 +168,8 @@ export function ProfileScreen({ game }: { game: GameState }) {
   const [savedMsg, setSavedMsg] = useState(false);
 
   const player = game.player;
+  const wing = playerWing(game);
+  const caucusBar = caucusBlocker(game);
   const seat = game.seatMap.find((s) => s.id === player.seatId);
   const party = PARTIES[player.partyId];
   const arena = game.arena ?? 'uk';
@@ -258,6 +267,53 @@ export function ProfileScreen({ game }: { game: GameState }) {
           <p style={{ fontSize: 'var(--fs-xs)', color: 'var(--muted)' }}>
             No causes chosen — pick what you stand for.
           </p>
+        )}
+        {wing && (
+          <p style={{ fontSize: 'var(--fs-xs)', color: 'var(--muted)', fontWeight: 600, marginTop: 8 }}>
+            {WING_PHRASE[wing]}
+          </p>
+        )}
+        {(player.caucus || caucusBar !== 'hidden') && !game.gameOver && (
+          <div style={{
+            display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10,
+            marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--line)', fontSize: 'var(--fs-xs)',
+          }}>
+            {player.caucus ? (
+              <>
+                <span>
+                  <strong>Chair, {player.caucus.name}</strong>
+                  <span style={{ color: 'var(--muted)' }}> · {caucusSize(game)} members</span>
+                </span>
+                <button
+                  onClick={() => requestConfirm({
+                    title: `Leave the ${player.caucus!.name}?`,
+                    message: 'You stand down as chair. It will be two years before you can lead a caucus again.',
+                    confirmLabel: 'Stand down',
+                    danger: true,
+                    onConfirm: leaveCaucus,
+                  })}
+                  style={{
+                    background: 'none', border: 'none', padding: '6px 0', flexShrink: 0,
+                    color: 'var(--muted)', fontWeight: 700, fontSize: 'var(--fs-xs)', cursor: 'pointer',
+                  }}
+                >
+                  Stand down ›
+                </button>
+              </>
+            ) : caucusBar ? (
+              <span style={{ color: 'var(--muted)' }}>Found a caucus: {caucusBar.charAt(0).toLowerCase() + caucusBar.slice(1)}</span>
+            ) : (
+              <button
+                onClick={() => setCaucusOpen(true)}
+                style={{
+                  background: 'none', border: 'none', padding: '6px 0',
+                  color: 'var(--party)', fontWeight: 700, fontSize: 'var(--fs-xs)', cursor: 'pointer',
+                }}
+              >
+                Found a caucus ›
+              </button>
+            )}
+          </div>
         )}
       </div>
 

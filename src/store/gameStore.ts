@@ -3,7 +3,8 @@ import { GameState } from '../types/game';
 import { CreationInput, createNewGame, SAVE_VERSION } from '../engine/newGame';
 import { nextStep, queueGeneralElection } from '../engine/scheduler';
 import { initCalendar } from '../engine/calendar';
-import { CauseId } from '../types/game';
+import { CauseId, Wing } from '../types/game';
+import { endCaucus, foundCaucus as foundCaucusCore, setWing as setWingCore } from '../engine/wings';
 import {
   acknowledgeElectionCore, continueCore, resolveChoiceCore,
 } from '../engine/turn';
@@ -76,6 +77,10 @@ interface GameStore {
   withdrawFromCoalition: () => void;
   /** update the player's chosen causes (the agenda) mid-career */
   setCauses: (causes: CauseId[]) => void;
+  /** move to another wing of the party (at a price, once one has been picked) */
+  setWing: (wing: Wing) => void;
+  foundCaucus: (name: string) => void;
+  leaveCaucus: () => void;
   retire: () => void;
   /** confirm an accepted "chosen exit" — ends the game with a bespoke exit legacy */
   retireToRole: (role: ExitRole) => void;
@@ -197,6 +202,8 @@ export function migrateGameState(game: GameState): GameState {
   // written by the collapse itself; a v12 Stormont save is a formed Executive.
   // v14 — the metro-mayor interlude: `player.mayor` and `player.mayorCandidacy`
   // are optional and absent on every older save, which is a sitting member.
+  // v15 — wings and caucuses: `player.wing`, `player.caucus` and `character.wing`
+  // are optional, and an absent wing has a reading (engine/wings.ts).
   // clear any "ghost" ministers carrying a cabinet title they no longer hold
   // (e.g. an NPC the player displaced in an older save). Idempotent.
   reconcileCharacterOffices(game);
@@ -417,6 +424,12 @@ export const useGameStore = create<GameStore>()((set, get) => ({
     mutateGame(get, set, (game) => {
       game.player.causes = causes.slice(0, 3);
     }),
+
+  setWing: (wing) => mutateGame(get, set, (game) => setWingCore(game, wing)),
+
+  foundCaucus: (name) => mutateGame(get, set, (game) => foundCaucusCore(game, name)),
+
+  leaveCaucus: () => mutateGame(get, set, (game) => endCaucus(game)),
 
   retire: () =>
     mutateGame(get, set, (game) => {

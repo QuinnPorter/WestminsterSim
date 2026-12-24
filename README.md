@@ -70,6 +70,12 @@ reshuffles, leadership vacancies, max stats).
   become a seven-stage make-or-break campaign that genuinely moves the polls; a
   living opposition reshuffles itself and changes its own leaders between
   elections, and NPC PMs call late-term or snap elections and occasionally resign.
+- **Wings** — every politician sits on the left, centre or right of their own party
+  (`src/engine/wings.ts`; Northern Ireland's parties are left out). You pick yours, and
+  a front bench drifts slightly towards its leader's. A new leader from your wing
+  starts a little warmer, one from the opposite wing a little cooler. Below cabinet
+  rank in the Commons you can found a caucus, or be asked to chair one, for a small
+  edge in a leadership contest.
 - **Elections** — 650 synthetic constituencies generated to match the real
   starting parliament, swung by a regional-sensitivity model from national
   polling (random walk + mean reversion + cost-of-governing drag + event

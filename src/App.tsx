@@ -15,6 +15,7 @@ import { ElectionsModal } from './components/ElectionsModal';
 import { SeatHistoryModal } from './components/SeatHistoryModal';
 import { SettingsModal } from './components/SettingsModal';
 import { AgendaEditor } from './components/AgendaEditor';
+import { CaucusModal } from './components/CaucusModal';
 import { TitleScreen } from './screens/TitleScreen';
 import { NewCareerScreen } from './screens/NewCareerScreen';
 import { LoadGameScreen } from './screens/LoadGameScreen';
@@ -82,6 +83,7 @@ export default function App() {
       if (s.seatHistoryOpen) { s.setSeatHistoryOpen(false); return; }
       if (s.settingsOpen) { s.setSettingsOpen(false); return; }
       if (s.agendaEditorOpen) { s.setAgendaEditorOpen(false); return; }
+      if (s.caucusOpen) { s.setCaucusOpen(false); return; }
       if (s.protege) { s.setProtege(null); return; }
       if (!s.started && s.landing !== 'menu') { s.setLanding('menu'); return; }
       if (s.started && s.activeTab !== 'play') { s.setTab('play'); return; }
@@ -183,6 +185,7 @@ export default function App() {
       <ElectionsModal game={game} />
       <SeatHistoryModal game={game} />
       <AgendaEditor game={game} />
+      <CaucusModal game={game} />
       <SettingsModal />
     </div>
   );

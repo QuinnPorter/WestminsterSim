@@ -30,6 +30,8 @@ import { castContext } from './cast';
 import { resignationPressure, runElection } from './election';
 import { totalSeats, workingMajorityIn } from './seats';
 import { playerListRank } from './listSeats';
+import { clearCommitteeChair } from './committeeChair';
+import { endCaucus, leaderWing, newLeaderWarmth, resetWing, stampOpeningBenches, stampWing } from './wings';
 
 // ---------------------------------------------------------------------------
 // freeze / thaw
@@ -207,6 +209,7 @@ export function buildDevolvedArena(
     forming.day = since;
     nextElectionBy = forming.nextElectionBy;
   }
+  stampOpeningBenches({ characters, government });
 
   return {
     playerSeatId,
@@ -430,6 +433,7 @@ function rebuildBenches(
         partyId: party, officeId: post.officeId, competenceMean: 55,
         region: chamberOf(state.arena).regions[0],
       }, idCounter);
+      stampWing(fresh, leaderWing(state, party));
       state.characters[fresh.id] = fresh;
       post.characterId = fresh.id;
     }
@@ -676,7 +680,10 @@ export function jumpToArena(
   vacatePlayerBench(state, rng);
   state.player.officeId = null;
   state.player.officeSinceDay = null;
-  state.player.committeeChair = null;
+  clearCommitteeChair(state, 'leftChamber');
+  // a caucus stays behind, and a party other than your own has its own wings
+  if (party !== natural) resetWing(state);
+  else endCaucus(state);
   state.player.hasSeat = false;
   state.history.push({
     kind: 'roleChange', date: state.day, officeId: null, how: 'resigned', arena: from,
@@ -945,7 +952,7 @@ function seatPersonalCast(
     competenceMean: 58, traitBias: ['ambitious'], region,
   });
   // a newcomer with a national reputation is met with interest, not warmth
-  state.relationships.push({ characterId: leaderId, kind: 'leader', value: rng.int(-5, 12) });
+  state.relationships.push({ characterId: leaderId, kind: 'leader', value: rng.int(-5, 12) + newLeaderWarmth(state, leaderId) });
 
   const whipId = find('chiefWhip') ?? make({
     partyId: party, officeId: 'chiefWhip', competenceMean: 55,

@@ -17,6 +17,7 @@ export const WHIP_CARDS: DecisionCard[] = [
     speaker: 'chiefWhip',
     tags: ['party', 'serious'],
     weight: 13, cooldownDays: 240,
+    wingTension: true,
     requires: { maxTier: 2 },
     choices: [
       {
@@ -53,6 +54,7 @@ export const WHIP_CARDS: DecisionCard[] = [
     speaker: 'chiefWhip',
     tags: ['party', 'policy', 'serious'],
     weight: 13, cooldownDays: 320,
+    wingTension: true,
     requires: { maxTier: 3, causeIn: ALL_CAUSES },
     choices: [
       {

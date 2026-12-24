@@ -204,6 +204,7 @@ export function GameOverScreen({ game }: { game: GameState }) {
             value={`${legacy.leadershipContestsWon ?? 0} of ${legacy.leadershipContestsFought}`}
           />
         )}
+        {legacy.caucusChaired && <LegacyRow label="Chaired" value={legacy.caucusChaired} />}
         {legacy.rebellions !== undefined && legacy.rebellions > 0 && (
           <LegacyRow label="Rebellions" value={`${legacy.rebellions}`} />
         )}
