@@ -8,12 +8,12 @@ interface CaucusNames { established: string; founding: [string, string, string] 
 const NAMED: Partial<Record<PartyId, Record<Wing, CaucusNames>>> = {
   con: {
     left: { established: 'One Country Group', founding: ['Compassionate Conservatives', 'Shaftesbury Circle', 'Moderate Blue Network'] },
-    centre: { established: 'Conservative Mainstream', founding: ['Blue Future Group', 'Carlton Circle', 'Common Sense Conservatives'] },
-    right: { established: 'Sovereignty Research Group', founding: ['Free Enterprise Group', 'True Blue Caucus', 'Taxpayers\' Forum'] },
+    centre: { established: 'Conservative Middle Way', founding: ['Blue Future Group', 'Carlton Circle', 'Common Sense Conservatives'] },
+    right: { established: 'Sovereignty Research Group', founding: ['Free Market Circle', 'True Blue Caucus', 'Taxpayers\' Forum'] },
   },
   lab: {
     left: { established: 'Socialist Campaign Circle', founding: ['Red Clause Group', 'Jarrow Group', 'Labour Roots'] },
-    centre: { established: 'Tribune Society', founding: ['New Settlement Group', 'Labour Together Forum', 'Good Work Network'] },
+    centre: { established: 'Tribune Society', founding: ['New Settlement Group', 'Common Ground Forum', 'Good Work Network'] },
     right: { established: 'Labour Forward', founding: ['Modern Labour Network', 'Labour Heartlands Group', 'Growth and Reform Group'] },
   },
   ld: {
