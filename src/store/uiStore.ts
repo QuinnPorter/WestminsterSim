@@ -15,7 +15,7 @@ export interface ProtegeSetup {
 export type TabId = 'play' | 'history' | 'cabinet' | 'parliament' | 'profile';
 
 /** which pre-game landing view is showing (only when not yet `started`) */
-export type LandingView = 'menu' | 'create' | 'tutorial' | 'load';
+export type LandingView = 'menu' | 'create' | 'tutorial' | 'load' | 'replace';
 
 /** a request to show the in-app confirmation modal */
 export interface ConfirmRequest {
@@ -35,6 +35,9 @@ interface UiState {
   /** which landing view to show while not started */
   landing: LandingView;
   setLanding: (v: LandingView) => void;
+  /** with every slot full: the career the new one will take the place of */
+  replaceId: string | null;
+  setReplaceId: (v: string | null) => void;
   /** the active confirmation request, or null when the modal is closed */
   confirm: ConfirmRequest | null;
   requestConfirm: (req: ConfirmRequest) => void;
@@ -74,6 +77,8 @@ export const useUiStore = create<UiState>((set) => ({
   setStarted: (v) => set({ started: v }),
   landing: 'menu',
   setLanding: (v) => set({ landing: v }),
+  replaceId: null,
+  setReplaceId: (v) => set({ replaceId: v }),
   confirm: null,
   requestConfirm: (req) => set({ confirm: req }),
   closeConfirm: () => set({ confirm: null }),

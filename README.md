@@ -74,7 +74,10 @@ reshuffles, leadership vacancies, max stats).
   starting parliament, swung by a regional-sensitivity model from national
   polling (random walk + mean reversion + cost-of-governing drag + event
   shocks). Your seat gets a personal vote from constituency approval.
-- **Saves** — one career auto-saves to localStorage after every decision.
+- **Saves** — up to six careers, each in its own IndexedDB record
+  (`src/store/saveBackend.ts`) and written after every decision; a write that
+  fails is retried and shown to the player. The single localStorage blob older
+  versions used is imported once at launch (`src/store/legacySave.ts`).
 
 ## Commands
 
@@ -86,5 +89,5 @@ reshuffles, leadership vacancies, max stats).
 
 ## Stack
 
-React 18 + TypeScript + Vite, Zustand (persisted), plain CSS, hand-rolled
+React 18 + TypeScript + Vite, Zustand, IndexedDB saves, plain CSS, hand-rolled
 seeded PRNG (a save fully determines the future). No backend.

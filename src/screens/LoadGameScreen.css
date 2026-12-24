@@ -69,3 +69,8 @@
   margin-top: 18px;
   background: var(--surface-2);
 }
+
+.lg-note {
+  margin: 0 4px 14px;
+  color: var(--muted);
+}

@@ -4,6 +4,8 @@ import { App as CapacitorApp } from '@capacitor/app';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { useUiStore } from './store/uiStore';
 import { useGameStore } from './store/gameStore';
+import { bootSaves } from './store/bootSaves';
+import { SaveBanner } from './components/SaveBanner';
 import { TabBar } from './components/TabBar';
 import { ConfirmModal } from './components/ConfirmModal';
 import { PmHistoryModal } from './components/PmHistoryModal';
@@ -36,6 +38,7 @@ export default function App() {
   const landing = useUiStore((s) => s.landing);
   const setLanding = useUiStore((s) => s.setLanding);
   const protege = useUiStore((s) => s.protege);
+  const saves = useGameStore((s) => s.saves);
 
   // theme the UI with the player's party colour
   useEffect(() => {
@@ -88,13 +91,41 @@ export default function App() {
     return () => { handle?.remove(); };
   }, []);
 
+  // nothing can be started, or written, until the stored careers have been read
+  if (saves === 'loading') return <div className="shell" aria-busy="true" />;
+  if (saves === 'error') {
+    return (
+      <div className="shell">
+        <div className="screen" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <div className="card" style={{ maxWidth: 420, textAlign: 'center' }}>
+            <h2 style={{ marginTop: 0 }}>Your saves could not be read</h2>
+            <p style={{ color: 'var(--muted)' }}>
+              Nothing has been deleted. Try again, or close and reopen the game. You can also play
+              without saving; that career will be lost when you close the game.
+            </p>
+            <button className="btn btn-primary" style={{ textAlign: 'center' }} onClick={() => void bootSaves()}>Try again</button>
+            <button
+              className="btn"
+              style={{ textAlign: 'center' }}
+              onClick={() => useGameStore.setState({ saves: 'ready', saveStatus: 'unavailable' })}
+            >
+              Play without saving
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // ---- landing flow (always shown first on launch) ----
   if (!started) {
     return (
       <div className="shell">
+        <SaveBanner />
         {landing === 'create' && <NewCareerScreen />}
         {landing === 'tutorial' && <TutorialOverlay onDone={() => setLanding('menu')} />}
         {landing === 'load' && <LoadGameScreen onBack={() => setLanding('menu')} />}
+        {landing === 'replace' && <LoadGameScreen replacing onBack={() => setLanding('menu')} />}
         {landing === 'menu' && <TitleScreen />}
         <ConfirmModal />
       </div>
@@ -107,6 +138,7 @@ export default function App() {
     if (protege) {
       return (
         <div className="shell">
+          <SaveBanner />
           <NewCareerScreen />
           <ConfirmModal />
         </div>
@@ -114,6 +146,7 @@ export default function App() {
     }
     return (
       <div className="shell">
+        <SaveBanner />
         <GameOverScreen game={game} />
         <ConfirmModal />
       </div>
@@ -123,6 +156,7 @@ export default function App() {
   if (game?.pendingElectionId) {
     return (
       <div className="shell">
+        <SaveBanner />
         <ElectionNightScreen game={game} />
         {debug && <DebugMenu />}
         <ConfirmModal />
@@ -134,6 +168,7 @@ export default function App() {
 
   return (
     <div className="shell">
+      <SaveBanner />
       {activeTab === 'play' && <PlayScreen game={game} />}
       {activeTab === 'history' && <HistoryScreen game={game} />}
       {activeTab === 'cabinet' && <CabinetScreen game={game} />}

@@ -4,6 +4,7 @@ import { Capacitor } from '@capacitor/core';
 import { Analytics } from '@vercel/analytics/react';
 import App from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { bootSaves } from './store/bootSaves';
 import './styles/global.css';
 
 // log-only backstop for async failures the error boundary can't catch (render
@@ -14,6 +15,8 @@ window.addEventListener('unhandledrejection', (e) => {
 window.addEventListener('error', (e) => {
   console.error('Westminster.sim: uncaught error', e.error ?? e.message);
 });
+
+void bootSaves();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
