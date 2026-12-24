@@ -167,7 +167,8 @@ export function NewCareerScreen() {
       setProtege(null);
       setStarted(true);
     } else {
-      startNewGame(input);
+      startNewGame(input, useUiStore.getState().replaceId ?? undefined);
+      useUiStore.getState().setReplaceId(null);
       setStarted(true);
     }
   };

@@ -17,7 +17,7 @@ import {
   onFrontbenchTrack, onMinorPartyTrack,
   playerTier, nextOfficeFor, eligibilityScore, OFFER_THRESHOLDS, offerThreshold,
   npcReshuffle, npcFrontbencherRetires, playerInGovernment, playerInGovernmentBloc,
-  canHoldOffice, reconcilePlayerDeputy, reconcilePlayerOffice, canChairCommittee, pickCommittee,
+  canHoldOffice, reconcilePlayerDeputy, reconcilePlayerOffice, reconcileEqualitiesBrief, reconcilePmChiefSec, demotionFor, canChairCommittee, pickCommittee,
   resolvePendingContests, cabinetAuthorityPressure, decideFormationFate,
   noteReshuffle, reshuffleOnCooldown, frontbenchParty, withdrawMayorCandidacy, markSeatCandidacy,
   onMinorPartySide,
@@ -638,6 +638,10 @@ function nextStepCore(state: GameState, rng: Rng): void {
   reconcilePlayerDeputy(state);
   // nor does an office from a chamber the player has left
   reconcilePlayerOffice(state, rng);
+  // the Women and Equalities brief goes with the job it was given alongside
+  reconcileEqualitiesBrief(state);
+  // and a new Prime Minister decides whether to have a Chief Secretary
+  reconcilePmChiefSec(state, rng);
 
   // 1. forced queue first
   const forced = state.forcedQueue.shift();
@@ -1231,19 +1235,20 @@ function nextStepCore(state: GameState, rng: Rng): void {
   }
 
   // positions cycle: after a spell in post (mean ~2 years, with a long tail) a
-  // move comes calling — a lateral switch to a new brief or a promotion, never a
-  // demotion, so the player doesn't stagnate for years in the same department
+  // move comes calling — a lateral switch to a new brief or a promotion, and once in
+  // a long while a step down, so the player doesn't stagnate for years in one department
   if (onFrontbenchTrack(state) && !playerIsLeader(state) && canHoldOffice(state) && state.player.officeId && !reshuffleOfferThisMonth(state)) {
     const t = (state.day - (state.player.officeSinceDay ?? state.day)) / 365;
     if (t > 0.75) {
       const base = 0.06 + 0.06 * (t - 1);
       const tierDamp = playerTier(state) === 4 ? 0.35 : 1; // secretaries of state are much stickier
       if (rng.chance(Math.min(0.22, base * tierDamp))) {
-        const target = nextOfficeFor(state, rng);
+        const demotedTo = demotionFor(state, rng);
+        const target = demotedTo ?? nextOfficeFor(state, rng);
         if (target) {
           state.forcedQueue.push({
             kind: 'reshuffleOffer',
-            payload: { officeId: target, sideways: OFFICES[target].tier <= playerTier(state) },
+            payload: demotedTo ? { officeId: target, demotion: true } : { officeId: target, sideways: OFFICES[target].tier <= playerTier(state) },
           });
           nextStep(state, rng);
           return;

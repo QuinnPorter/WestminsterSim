@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { GameState, OfficeId } from '../types/game';
-import { cabinetOfficesFor, OFFICES } from '../data/offices';
+import { cabinetRosterOf, OFFICES } from '../data/offices';
 import { PARTIES, partyNameIn, partyTextColour } from '../data/parties';
 import { chamberOf } from '../data/chambers';
 import { useGameStore } from '../store/gameStore';
@@ -93,7 +93,7 @@ export function CabinetScreen({ game }: { game: GameState }) {
               ? PARTIES[game.player.partyId].shortName : undefined}
           />
         )}
-        {cabinetOfficesFor(arena).map((officeId) => {
+        {cabinetRosterOf(posts, arena).map((officeId) => {
           const post = posts.find((p) => p.officeId === officeId);
           if (!post) return null;
           // the deputy PM / First Secretary doubles up an existing cabinet seat

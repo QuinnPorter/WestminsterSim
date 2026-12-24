@@ -4,6 +4,7 @@ import {
 } from '../types/game';
 import { CHAMBERS, DEVOLVED_ARENAS, ministerialTitlesAt } from './chambers';
 import { withArticle } from './parties';
+import { isoToDay } from '../engine/clock';
 
 export interface DepartmentInfo {
   id: DepartmentId;
@@ -250,6 +251,48 @@ function buildDevolvedOffices(): Record<OfficeId, Office> {
   return out;
 }
 
+/** Ministers of State known by their own brief rather than their department's.
+ *  They rank with the department's general Minister of State and count as its
+ *  minister in every respect but the title. */
+const SPECIALIST_MINISTERS: {
+  id: OfficeId; department: UkDepartmentId; title: string; shadowTitle: string;
+  /** the first day anybody would have held it */
+  from?: GameDay;
+}[] = [
+  { id: 'mos_security', department: 'home', title: 'Security Minister', shadowTitle: 'Shadow Security Minister' },
+  { id: 'mos_policing', department: 'home', title: 'Policing Minister', shadowTitle: 'Shadow Policing Minister' },
+  { id: 'mos_immigration', department: 'home', title: 'Immigration Minister', shadowTitle: 'Shadow Immigration Minister' },
+  { id: 'mos_europe', department: 'foreign', title: 'Minister for Europe', shadowTitle: 'Shadow Minister for Europe' },
+  { id: 'mos_development', department: 'foreign', title: 'Minister for International Development', shadowTitle: 'Shadow Minister for International Development' },
+  { id: 'mos_armedForces', department: 'defence', title: 'Armed Forces Minister', shadowTitle: 'Shadow Armed Forces Minister' },
+  { id: 'mos_veterans', department: 'defence', title: 'Veterans Minister', shadowTitle: 'Shadow Veterans Minister' },
+  { id: 'mos_schools', department: 'education', title: 'Schools Minister', shadowTitle: 'Shadow Schools Minister' },
+  { id: 'mos_socialCare', department: 'health', title: 'Social Care Minister', shadowTitle: 'Shadow Social Care Minister' },
+  { id: 'mos_prisons', department: 'justice', title: 'Prisons Minister', shadowTitle: 'Shadow Prisons Minister' },
+  { id: 'mos_pensions', department: 'dwp', title: 'Pensions Minister', shadowTitle: 'Shadow Pensions Minister' },
+  { id: 'mos_planning', department: 'housing', title: 'Housing and Planning Minister', shadowTitle: 'Shadow Housing and Planning Minister' },
+  { id: 'mos_rail', department: 'transport', title: 'Rail Minister', shadowTitle: 'Shadow Rail Minister' },
+  { id: 'mos_trade', department: 'business', title: 'Trade Minister', shadowTitle: 'Shadow Trade Minister' },
+  { id: 'mos_climate', department: 'energy', title: 'Climate Minister', shadowTitle: 'Shadow Climate Minister' },
+  { id: 'mos_ai', department: 'scienceTech', title: 'AI Minister', shadowTitle: 'Shadow AI Minister', from: isoToDay('2023-01-01') },
+];
+
+/** the specialist Ministers of State a department has on a given day */
+export function specialistMinistersFor(department: UkDepartmentId, day: GameDay): OfficeId[] {
+  return SPECIALIST_MINISTERS
+    .filter((m) => m.department === department && day >= (m.from ?? -Infinity))
+    .map((m) => m.id);
+}
+
+/** Minister for Women and Equalities: a job of its own, or held on top of a
+ *  departmental one (`player.equalitiesBrief`) */
+export const EQUALITIES_OFFICE: OfficeId = 'min_equalities';
+
+/** Chief Secretary to the Prime Minister: the PM's own appointment, which only
+ *  some of them make. In government alone, so there is no shadow; not on the
+ *  standing roster, so the seat exists only while somebody holds it. */
+export const PM_CHIEF_SEC: OfficeId = 'pm_chief_sec';
+
 function buildOffices(): Record<OfficeId, Office> {
   const offices: Record<OfficeId, Office> = {
     pps: {
@@ -283,6 +326,16 @@ function buildOffices(): Record<OfficeId, Office> {
       id: 'chief_sec', tier: 4, department: 'treasury', rank: 1,
       title: 'Chief Secretary to the Treasury',
       shadowTitle: 'Shadow Chief Secretary to the Treasury',
+    },
+    [PM_CHIEF_SEC]: {
+      id: PM_CHIEF_SEC, tier: 4, rank: 1,
+      title: 'Chief Secretary to the Prime Minister',
+      shadowTitle: 'Chief Secretary to the Prime Minister',
+    },
+    [EQUALITIES_OFFICE]: {
+      id: EQUALITIES_OFFICE, tier: 3,
+      title: 'Minister for Women and Equalities',
+      shadowTitle: 'Shadow Minister for Women and Equalities',
     },
     // Chancellor of the Duchy of Lancaster — a senior, portfolio-less cabinet
     // enforcer (can be made Deputy PM). Sits high in the pecking order.
@@ -345,6 +398,9 @@ function buildOffices(): Record<OfficeId, Office> {
       shadowTitle: SOS_TITLES[dept].shadow,
     };
   }
+  for (const { id, department, title, shadowTitle } of SPECIALIST_MINISTERS) {
+    offices[id] = { id, tier: 3, department, title, shadowTitle };
+  }
   // place the auto-built Treasury posts on the sub-ladder: Minister of State sits
   // above the two junior secretaries; the Chancellor sits above the Chief Secretary
   offices.min_treasury.rank = 3;
@@ -393,6 +449,25 @@ export function cabinetOfficesFor(arena: ArenaId | undefined): OfficeId[] {
     // at Stormont the Executive has no whip of its own, but the party does
     'chiefWhip',
   ];
+}
+
+/** the posts to list for a bench as it stands: the chamber's roster, with the
+ *  Chief Secretary to the Prime Minister where this government has one */
+export function cabinetRosterOf(posts: { officeId: OfficeId }[], arena: ArenaId | undefined): OfficeId[] {
+  const roster = cabinetOfficesFor(arena);
+  if (!posts.some((p) => p.officeId === PM_CHIEF_SEC)) return roster;
+  const at = roster.indexOf('chief_sec');
+  return [...roster.slice(0, at), PM_CHIEF_SEC, ...roster.slice(at)];
+}
+
+/** the Secretary of State's rung on a junior departmental brief, or null for any
+ *  other office */
+export function seniorRungOf(officeId: OfficeId): OfficeId | null {
+  const office = OFFICES[officeId];
+  if (office?.tier !== 3 || !office.department) return null;
+  return office.arena && office.arena !== 'uk'
+    ? cabsecOfficeId(office.arena as DevolvedArenaId, office.department)
+    : `sos_${office.department}`;
 }
 
 /** the arena an office belongs to */

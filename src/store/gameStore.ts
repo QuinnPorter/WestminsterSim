@@ -1,5 +1,4 @@
 import { create } from 'zustand';
-import { persist, createJSONStorage } from 'zustand/middleware';
 import { GameState } from '../types/game';
 import { CreationInput, createNewGame, SAVE_VERSION } from '../engine/newGame';
 import { nextStep, queueGeneralElection } from '../engine/scheduler';
@@ -21,29 +20,38 @@ import { canJump, jumpPartyOptions, jumpTargets, jumpToArena } from '../engine/a
 import { arenaPolledParties, pollSnapshot, seedNiBallot } from '../engine/polling';
 import { chamberOf } from '../data/chambers';
 import { speakAsChamber } from '../engine/chamberVoice';
-import { ArenaId, Era, OfficeId, PartyId } from '../types/game';
+import { ArenaId, OfficeId, PartyId } from '../types/game';
 import { Rng } from '../engine/rng';
 import { useUiStore } from './uiStore';
+import { CareerMeta, SaveBackend } from './saveBackend';
+import { SaveQueue, SaveStatus } from './saveQueue';
+import { importLegacySave } from './legacySave';
 
 /** the four "chosen exit" roles a 65+ MP can be offered (see the exit-offer framework) */
 export type ExitRole = 'peerage' | 'international' | 'executive' | 'university';
 
-/** a named manual save (distinct from the auto-saved live `game`) */
-export interface SaveSlot {
-  id: string;
-  name: string;
-  savedAt: number;
-  era: Era;
-  /** short "Name — Office" descriptor for the load list */
-  legacyLabel: string;
-  game: GameState;
-}
+/** how many careers can be kept at once, the one being played included */
+export const MAX_CAREERS = 6;
+
+/** where the stored careers are in being read at launch. Nothing is written until
+ *  they are 'ready', so a failed read can never be followed by an overwrite. */
+export type SavesState = 'loading' | 'ready' | 'error';
+
+/** why a stored career did not open */
+export type OpenResult = 'ok' | 'unsaved' | 'unreadable';
 
 interface GameStore {
   game: GameState | null;
-  /** up to 3 named manual saves, kept separate from the live auto-save */
-  slots: SaveSlot[];
-  startNewGame: (input: CreationInput) => void;
+  /** every stored career, newest first. The one being played keeps its own entry
+   *  up to date after every decision; a saved copy stays still until it is opened. */
+  slots: CareerMeta[];
+  /** the career `game` belongs to */
+  activeId: string | null;
+  saves: SavesState;
+  /** whether the career being played is reaching storage */
+  saveStatus: SaveStatus;
+  /** begin a career in a slot of its own, or in place of `replaceId` */
+  startNewGame: (input: CreationInput, replaceId?: string) => void;
   /** carry on the current (finished) world as a fresh protégé of the same party */
   continueAsProtege: (input: CreationInput) => void;
   resolveChoice: (choiceIndex: number) => void;
@@ -72,20 +80,20 @@ interface GameStore {
   /** confirm an accepted "chosen exit" — ends the game with a bespoke exit legacy */
   retireToRole: (role: ExitRole) => void;
   abandonGame: () => void;
-  /** save the current career into a new named slot (caller ensures < 3 slots) */
-  saveToSlot: (name: string) => void;
-  /** replace an existing named slot with the current career */
-  overwriteSlot: (id: string, name: string) => void;
-  /** load a named slot as the live game */
-  loadSlot: (id: string) => void;
-  deleteSlot: (id: string) => void;
+  /** keep a copy of the career as it stands: a new one, or over `replaceId` */
+  saveCopy: (name: string, replaceId?: string) => void;
+  /** open a stored career. The one being left is written first: 'unsaved' means
+   *  it could not be, and nothing was opened (`force` leaves it behind). */
+  openCareer: (id: string, force?: boolean) => Promise<OpenResult>;
+  deleteCareer: (id: string) => void;
+  /** try again to write whatever is outstanding */
+  retrySave: () => void;
   /** debug helper (used by the ?debug menu) */
   debugMutate: (fn: (game: GameState, rng: Rng) => void) => void;
 }
 
 /** Backfill fields added across save versions onto a GameState, idempotently.
- *  Used by the persist `migrate` (root blob) and when loading a manual slot
- *  whose snapshot may predate the current shape. */
+ *  Run on every career as it is opened. */
 export function migrateGameState(game: GameState): GameState {
   if (game.government.pmSinceDay === undefined) {
     game.government.pmSinceDay = game.parliamentStart;
@@ -196,54 +204,20 @@ export function migrateGameState(game: GameState): GameState {
   return game;
 }
 
-/** the platform store, or null when unavailable (SSR / test env without a stub) */
-function getLS(): Storage | null {
-  return typeof localStorage !== 'undefined' ? localStorage : null;
-}
-
-/** localStorage wrapper that never throws: a full disk (QuotaExceededError) or a
- *  corrupt blob degrades to a console warning instead of crashing the app. Reads
- *  validate the JSON and discard an unparseable blob so boot can't fail on it. */
-const safeStorage = {
-  getItem: (name: string): string | null => {
-    try {
-      const raw = getLS()?.getItem(name);
-      if (raw == null) return null;
-      JSON.parse(raw); // validate; a corrupt blob is discarded rather than thrown
-      return raw;
-    } catch (e) {
-      console.error('Westminster.sim: discarding unreadable save', e);
-      return null;
-    }
-  },
-  setItem: (name: string, value: string): void => {
-    try {
-      getLS()?.setItem(name, value);
-    } catch (e) {
-      console.error('Westminster.sim: could not write save (storage full?)', e);
-    }
-  },
-  removeItem: (name: string): void => {
-    try {
-      getLS()?.removeItem(name);
-    } catch (e) {
-      console.error('Westminster.sim: could not clear save', e);
-    }
-  },
-};
-
-function makeSlotId(): string {
+function makeId(): string {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 }
 
-function snapshotSlot(game: GameState, id: string, name: string): SaveSlot {
+function describeCareer(game: GameState, id: string, name?: string): CareerMeta {
   return {
     id,
-    name: name.trim() || 'Saved career',
+    name: name?.trim() || game.player.name,
+    autoName: !name?.trim(),
     savedAt: Date.now(),
     era: game.startEra,
+    partyId: game.player.partyId,
     legacyLabel: `${game.player.name} — ${playerStatusTitle(game)}`,
-    game: structuredClone(game),
+    finished: !!game.gameOver,
   };
 }
 
@@ -316,199 +290,290 @@ function maybeFireExitConfirm(
   });
 }
 
-export const useGameStore = create<GameStore>()(
-  persist(
-    (set, get) => ({
-      game: null,
-      slots: [],
+/** the write queue, once storage is open. Null in a browser with no storage
+ *  (and in the engine tests), where a career lives only in memory. */
+let queue: SaveQueue | null = null;
+let store: SaveBackend | null = null;
 
-      startNewGame: (input) => {
-        const game = createNewGame(input);
-        initCalendar(game);
-        withRng(game, (rng) => nextStep(game, rng));
-        set({ game });
-      },
+const newestFirst = (slots: CareerMeta[]) => [...slots].sort((a, b) => b.savedAt - a.savedAt);
 
-      continueAsProtege: (input) =>
-        mutateGame(get, set, (game, rng) => {
-          continueAsProtegeCore(game, rng, input);
-          // continueAsProtegeCore wipes calendarDone; re-seed it so the
-          // Budget/conference/locals/recess/PMQs set-pieces still fire in the
-          // dynasty run (mirrors startNewGame).
-          initCalendar(game);
-          nextStep(game, rng);
-        }),
+export const useGameStore = create<GameStore>()((set, get) => ({
+  game: null,
+  slots: [],
+  activeId: null,
+  saves: 'loading',
+  saveStatus: 'ok',
 
-      resolveChoice: (choiceIndex) => {
-        mutateGame(get, set, (game, rng) => resolveChoiceCore(game, rng, choiceIndex));
-        // if resolving an accepted exit offer flagged a pending exit, offer the
-        // confirm modal now (over the outcome text). Confirming ends the game;
-        // cancelling clears the flag and returns to play (offer can return later).
-        maybeFireExitConfirm(get, set);
-      },
+  startNewGame: (input, replaceId) => {
+    const game = createNewGame(input);
+    initCalendar(game);
+    withRng(game, (rng) => nextStep(game, rng));
+    const id = makeId();
+    const meta = describeCareer(game, id);
+    if (replaceId) queue?.forget(replaceId);
+    // the old career goes in the same transaction that stores the new one
+    queue?.save(meta, game, { activate: true, replaces: replaceId });
+    set({
+      game, activeId: id, saveStatus: queue ? 'ok' : get().saveStatus,
+      ...(queue ? { slots: [meta, ...get().slots.filter((s) => s.id !== replaceId)] } : {}),
+    });
+  },
 
-      continueAfterOutcome: () =>
-        mutateGame(get, set, (game, rng) => continueCore(game, rng)),
-
-      acknowledgeElection: () =>
-        mutateGame(get, set, (game, rng) => acknowledgeElectionCore(game, rng)),
-
-      crossFloor: (partyId) =>
-        mutateGame(get, set, (game, rng) => {
-          // floor-crossing stays WITHIN the chamber, and only to a party on its ballot
-          const legal = partyId === 'ind' || arenaPolledParties(game).includes(partyId);
-          if (!legal) return;
-          changeParty(game, rng, partyId);
-        }),
-
-      jumpChamber: (arena, partyId) => {
-        // a card already answered is dismissed through the NORMAL continue path
-        // first, so its day-advance still happens (see reshuffleCabinet)
-        if (get().game?.currentCard?.outcome) {
-          mutateGame(get, set, (game, rng) => continueCore(game, rng));
-        }
-        mutateGame(get, set, (game, rng) => {
-          if (!canJump(game)) return;
-          if (!jumpTargets(game).includes(arena)) return;
-          if (!jumpPartyOptions(game, arena).includes(partyId)) return;
-          jumpToArena(game, rng, arena, partyId);
-          // the new chamber needs its own calendar and a first card
-          initCalendar(game);
-          nextStep(game, rng);
-        });
-        useUiStore.getState().setTab('play');
-      },
-
-      resignOffice: () =>
-        mutateGame(get, set, (game, rng) => resignOfficeCore(game, rng)),
-
-      sackMinister: (officeId, replacementId) =>
-        mutateGame(get, set, (game, rng) => sackMinisterCore(game, rng, officeId, replacementId)),
-
-      reshuffleCabinet: () => {
-        // a card the player has already answered is dismissed through the NORMAL continue
-        // path first, so its day-advance and world update still happen — superseding it
-        // outright would hand the player free time
-        if (get().game?.currentCard?.outcome) {
-          mutateGame(get, set, (game, rng) => continueCore(game, rng));
-        }
-        mutateGame(get, set, (game, rng) => openPlayerReshuffle(game, rng));
-        // take the player to Play only if the reshuffle card actually came up (it
-        // won't interrupt a forced decision already in flight)
-        if (get().game?.currentCard?.kind === 'playerReshuffle') useUiStore.getState().setTab('play');
-      },
-
-      setDeputyPm: (characterId) =>
-        mutateGame(get, set, (game, rng) => setDeputyPmCore(game, rng, characterId)),
-
-      callForPmResignation: () =>
-        mutateGame(get, set, (game, rng) => { callForPmResignationCore(game, rng); }),
-
-      callForLeaderResignation: () =>
-        mutateGame(get, set, (game, rng) => { callForLeaderResignationCore(game, rng); }),
-
-      callSnapElection: () =>
-        mutateGame(get, set, (game) => {
-          // a fixed-term chamber cannot be dissolved by its First Minister
-          if (chamberOf(game.arena).fixedTerm) return;
-          // guard: don't double-queue if a campaign is already under way
-          if (game.forcedQueue.some((e) => e.kind === 'campaign' || e.kind === 'mayorBystander' || e.kind === 'electionNight')) return;
-          queueGeneralElection(game);
-          game.history.push({
-            kind: 'event', date: game.day,
-            headline: `${game.player.name} calls a snap general election`,
-          });
-        }),
-
-      withdrawFromCoalition: () =>
-        mutateGame(get, set, (game, rng) => { withdrawFromCoalitionCore(game, rng); }),
-
-      setCauses: (causes) =>
-        mutateGame(get, set, (game) => {
-          game.player.causes = causes.slice(0, 3);
-        }),
-
-      retire: () =>
-        mutateGame(get, set, (game) => {
-          if (game.gameOver) return;
-          game.gameOver = { reason: 'retired', legacy: buildLegacy(game) };
-          game.currentCard = null;
-        }),
-
-      retireToRole: (role) =>
-        mutateGame(get, set, (game) => {
-          if (game.gameOver) return;
-          // record the accepted exit so the verdict/legacy can be bespoke (read by A4),
-          // then clear the pending flag and end the career.
-          game.player.flags._acceptedExit = role;
-          delete game.player.flags._pendingExit;
-          game.gameOver = { reason: 'retired', legacy: buildLegacy(game) };
-          game.currentCard = null;
-        }),
-
-      abandonGame: () => set({ game: null }),
-
-      saveToSlot: (name) => {
-        const game = get().game;
-        if (!game) return;
-        const slots = get().slots;
-        if (slots.length >= 3) return; // UI offers overwrite when full
-        set({ slots: [...slots, snapshotSlot(game, makeSlotId(), name)] });
-      },
-
-      overwriteSlot: (id, name) => {
-        const game = get().game;
-        if (!game) return;
-        set({
-          slots: get().slots.map((s) =>
-            s.id === id ? snapshotSlot(game, id, name) : s
-          ),
-        });
-      },
-
-      loadSlot: (id) => {
-        const slot = get().slots.find((s) => s.id === id);
-        if (!slot) return;
-        try {
-          set({ game: migrateGameState(structuredClone(slot.game)) });
-        } catch (e) {
-          // a corrupt slot must not crash the app — keep the current game
-          console.error('Westminster.sim: failed to load save slot', e);
-        }
-      },
-
-      deleteSlot: (id) => set({ slots: get().slots.filter((s) => s.id !== id) }),
-
-      debugMutate: (fn) => mutateGame(get, set, fn),
+  continueAsProtege: (input) =>
+    mutateGame(get, set, (game, rng) => {
+      continueAsProtegeCore(game, rng, input);
+      // continueAsProtegeCore wipes calendarDone; re-seed it so the
+      // Budget/conference/locals/recess/PMQs set-pieces still fire in the
+      // dynasty run (mirrors startNewGame).
+      initCalendar(game);
+      nextStep(game, rng);
     }),
-    {
-      name: 'westminstersim-save',
-      version: SAVE_VERSION,
-      storage: createJSONStorage(() => safeStorage),
-      migrate: (persisted) => {
-        try {
-          const store = persisted as GameStore;
-          if (store.game) migrateGameState(store.game);
-          if (!store.slots || !Array.isArray(store.slots)) store.slots = [];
-          // drop any individual slot that can't be migrated rather than failing boot
-          const goodSlots: SaveSlot[] = [];
-          for (const slot of store.slots) {
-            try {
-              migrateGameState(slot.game);
-              goodSlots.push(slot);
-            } catch (e) {
-              console.error('Westminster.sim: dropping unreadable save slot', e);
-            }
-          }
-          store.slots = goodSlots;
-          return store;
-        } catch (e) {
-          // a structurally broken root blob starts the player fresh rather than
-          // white-screening on launch
-          console.error('Westminster.sim: save migration failed; starting fresh', e);
-          return { game: null, slots: [] } as Partial<GameStore>;
+
+  resolveChoice: (choiceIndex) => {
+    mutateGame(get, set, (game, rng) => resolveChoiceCore(game, rng, choiceIndex));
+    // if resolving an accepted exit offer flagged a pending exit, offer the
+    // confirm modal now (over the outcome text). Confirming ends the game;
+    // cancelling clears the flag and returns to play (offer can return later).
+    maybeFireExitConfirm(get, set);
+  },
+
+  continueAfterOutcome: () =>
+    mutateGame(get, set, (game, rng) => continueCore(game, rng)),
+
+  acknowledgeElection: () =>
+    mutateGame(get, set, (game, rng) => acknowledgeElectionCore(game, rng)),
+
+  crossFloor: (partyId) =>
+    mutateGame(get, set, (game, rng) => {
+      // floor-crossing stays WITHIN the chamber, and only to a party on its ballot
+      const legal = partyId === 'ind' || arenaPolledParties(game).includes(partyId);
+      if (!legal) return;
+      changeParty(game, rng, partyId);
+    }),
+
+  jumpChamber: (arena, partyId) => {
+    // a card already answered is dismissed through the NORMAL continue path
+    // first, so its day-advance still happens (see reshuffleCabinet)
+    if (get().game?.currentCard?.outcome) {
+      mutateGame(get, set, (game, rng) => continueCore(game, rng));
+    }
+    mutateGame(get, set, (game, rng) => {
+      if (!canJump(game)) return;
+      if (!jumpTargets(game).includes(arena)) return;
+      if (!jumpPartyOptions(game, arena).includes(partyId)) return;
+      jumpToArena(game, rng, arena, partyId);
+      // the new chamber needs its own calendar and a first card
+      initCalendar(game);
+      nextStep(game, rng);
+    });
+    useUiStore.getState().setTab('play');
+  },
+
+  resignOffice: () =>
+    mutateGame(get, set, (game, rng) => resignOfficeCore(game, rng)),
+
+  sackMinister: (officeId, replacementId) =>
+    mutateGame(get, set, (game, rng) => sackMinisterCore(game, rng, officeId, replacementId)),
+
+  reshuffleCabinet: () => {
+    // a card the player has already answered is dismissed through the NORMAL continue
+    // path first, so its day-advance and world update still happen — superseding it
+    // outright would hand the player free time
+    if (get().game?.currentCard?.outcome) {
+      mutateGame(get, set, (game, rng) => continueCore(game, rng));
+    }
+    mutateGame(get, set, (game, rng) => openPlayerReshuffle(game, rng));
+    // take the player to Play only if the reshuffle card actually came up (it
+    // won't interrupt a forced decision already in flight)
+    if (get().game?.currentCard?.kind === 'playerReshuffle') useUiStore.getState().setTab('play');
+  },
+
+  setDeputyPm: (characterId) =>
+    mutateGame(get, set, (game, rng) => setDeputyPmCore(game, rng, characterId)),
+
+  callForPmResignation: () =>
+    mutateGame(get, set, (game, rng) => { callForPmResignationCore(game, rng); }),
+
+  callForLeaderResignation: () =>
+    mutateGame(get, set, (game, rng) => { callForLeaderResignationCore(game, rng); }),
+
+  callSnapElection: () =>
+    mutateGame(get, set, (game) => {
+      // a fixed-term chamber cannot be dissolved by its First Minister
+      if (chamberOf(game.arena).fixedTerm) return;
+      // guard: don't double-queue if a campaign is already under way
+      if (game.forcedQueue.some((e) => e.kind === 'campaign' || e.kind === 'mayorBystander' || e.kind === 'electionNight')) return;
+      queueGeneralElection(game);
+      game.history.push({
+        kind: 'event', date: game.day,
+        headline: `${game.player.name} calls a snap general election`,
+      });
+    }),
+
+  withdrawFromCoalition: () =>
+    mutateGame(get, set, (game, rng) => { withdrawFromCoalitionCore(game, rng); }),
+
+  setCauses: (causes) =>
+    mutateGame(get, set, (game) => {
+      game.player.causes = causes.slice(0, 3);
+    }),
+
+  retire: () =>
+    mutateGame(get, set, (game) => {
+      if (game.gameOver) return;
+      game.gameOver = { reason: 'retired', legacy: buildLegacy(game) };
+      game.currentCard = null;
+    }),
+
+  retireToRole: (role) =>
+    mutateGame(get, set, (game) => {
+      if (game.gameOver) return;
+      // record the accepted exit so the verdict/legacy can be bespoke (read by A4),
+      // then clear the pending flag and end the career.
+      game.player.flags._acceptedExit = role;
+      delete game.player.flags._pendingExit;
+      game.gameOver = { reason: 'retired', legacy: buildLegacy(game) };
+      game.currentCard = null;
+    }),
+
+  // back to the menu from a finished career, which stays in its slot
+  abandonGame: () => {
+    set({ game: null, activeId: null });
+    queue?.setActive(null).catch((e) => console.error('Westminster.sim: could not close the career', e));
+  },
+
+  saveCopy: (name, replaceId) => {
+    const { game, slots, activeId } = get();
+    if (!queue || !game || replaceId === activeId) return;
+    if (!replaceId && slots.length >= MAX_CAREERS) return; // the UI offers a replacement when full
+    const meta = describeCareer(game, makeId(), name);
+    if (replaceId) queue.forget(replaceId);
+    queue.save(meta, game, { activate: false, replaces: replaceId });
+    set({ slots: [meta, ...slots.filter((s) => s.id !== replaceId)] });
+  },
+
+  openCareer: async (id, force = false) => {
+    if (id === get().activeId && get().game) return 'ok';
+    if (queue && !(await queue.flush()) && !force) return 'unsaved';
+    try {
+      if (!store || !queue) return 'unreadable';
+      // the revision comes from storage, not from this tab's list: another tab
+      // may have played the career on since
+      const entry = (await store.index()).careers.find((c) => c.meta.id === id);
+      const raw = await store.read(id);
+      if (!entry || !raw) return 'unreadable';
+      const game = openGame(raw);
+      queue.know(id, entry.rev);
+      loaded = game;
+      set({ game, activeId: id, saveStatus: 'ok' });
+      queue.setActive(id).catch((e) => console.error('Westminster.sim: could not mark the career open', e));
+      return 'ok';
+    } catch (e) {
+      // the career stays in storage untouched, and so does the one being played
+      console.error('Westminster.sim: failed to open a career', e);
+      return 'unreadable';
+    }
+  },
+
+  deleteCareer: (id) => {
+    queue?.forget(id);
+    set({
+      slots: get().slots.filter((s) => s.id !== id),
+      ...(id === get().activeId ? { game: null, activeId: null } : {}),
+    });
+    queue?.remove(id).catch((e) => console.error('Westminster.sim: could not delete the career', e));
+  },
+
+  retrySave: () => { void queue?.flush(); },
+
+  debugMutate: (fn) => mutateGame(get, set, fn),
+}));
+
+/** the game as it was read from storage: it does not need writing straight back */
+let loaded: GameState | null = null;
+
+/** a stored game, brought up to the current shape. Throws on one that is broken or
+ *  was written by a newer version of the app, either of which must not be saved over. */
+function openGame(raw: GameState): GameState {
+  if ((raw.version ?? 0) > SAVE_VERSION) throw new Error(`save version ${raw.version} is newer than this app`);
+  const game = migrateGameState(raw);
+  describeCareer(game, ''); // reads the player's office: a broken one throws here, not on screen
+  return game;
+}
+
+// every change to the game being played is written to its own career
+useGameStore.subscribe((state, prev) => {
+  if (!queue || !state.game || !state.activeId) return;
+  if (state.game === prev.game || state.game === loaded) return;
+  if (state.activeId !== prev.activeId) return; // startNewGame writes its own first save
+  const entry = state.slots.find((s) => s.id === state.activeId);
+  const meta = describeCareer(state.game, state.activeId, entry && !entry.autoName ? entry.name : undefined);
+  queue.save(meta, state.game, { activate: true });
+});
+
+/** open storage and load what is there: the career last played, and the list.
+ *  Called once at launch (and again from "Try again"). */
+export async function initSaves(
+  backend: SaveBackend | null,
+  legacy: Pick<Storage, 'getItem' | 'removeItem'> | null = null,
+  retryMs?: number
+): Promise<void> {
+  const set = useGameStore.setState;
+  if (!backend) {
+    set({ saves: 'ready', saveStatus: 'unavailable' });
+    return;
+  }
+  set({ saves: 'loading' });
+  try {
+    if (legacy) await importLegacySave(backend, legacy, describeLegacy, MAX_CAREERS);
+    const index = await backend.index();
+    const q = new SaveQueue(backend, makeId(), {
+      saved: (meta) => {
+        const { slots } = useGameStore.getState();
+        if (slots.some((s) => s.id === meta.id)) {
+          set({ slots: newestFirst(slots.map((s) => (s.id === meta.id ? meta : s))) });
         }
       },
+      // a copy that fails to save matters too, and its success clears that; a
+      // conflict only concerns the career on screen, and nothing else clears it
+      status: (id, saveStatus) => {
+        const { activeId, saveStatus: shown } = useGameStore.getState();
+        if (id === activeId || saveStatus === 'failed' || (saveStatus === 'ok' && shown === 'failed')) {
+          set({ saveStatus });
+        }
+      },
+    }, retryMs);
+    let game: GameState | null = null;
+    let activeId = index.activeId;
+    if (activeId) {
+      const raw = await backend.read(activeId);
+      try {
+        game = raw ? openGame(raw) : null;
+        q.know(activeId, index.careers.find((c) => c.meta.id === activeId)?.rev ?? 0);
+      } catch (e) {
+        // it keeps its slot, unopened and unwritten
+        console.error('Westminster.sim: the last career could not be opened', e);
+      }
+      if (!game) activeId = null;
     }
-  )
-);
+    store = backend;
+    queue = q;
+    loaded = game;
+    set({ game, activeId, slots: index.careers.map((c) => c.meta), saves: 'ready', saveStatus: 'ok' });
+  } catch (e) {
+    console.error('Westminster.sim: could not read the saves', e);
+    set({ saves: 'error' });
+  }
+}
+
+/** a career from the old single-blob save, which may need migrating to describe */
+function describeLegacy(game: GameState, id: string): CareerMeta {
+  try {
+    return describeCareer(migrateGameState(structuredClone(game)), id);
+  } catch {
+    return {
+      id, name: game.player?.name ?? 'Saved career', autoName: true, savedAt: Date.now(),
+      era: game.startEra, partyId: game.player?.partyId, legacyLabel: 'Unreadable career', finished: false,
+    };
+  }
+}

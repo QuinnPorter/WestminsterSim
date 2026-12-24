@@ -154,7 +154,7 @@ export function simulateCareer(opts: SimOptions): SimSummary {
   for (const h of game.history) {
     if (h.kind !== 'roleChange' || !h.officeId) continue;
     if (h.officeId === 'pps' || h.officeId === 'whip') hadJunior = true;
-    else if ((h.officeId.startsWith('min_') || h.officeId.startsWith('sos_')) && !hadJunior) {
+    else if ((h.officeId.startsWith('min_') || h.officeId.startsWith('mos_') || h.officeId.startsWith('sos_')) && !hadJunior) {
       directMinistry = true;
       break;
     }

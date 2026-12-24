@@ -1,14 +1,15 @@
 import {
   ArenaId, CabinetPost, CauseId, Character, ContestState, DepartmentId, DevolvedArenaId, DrawnCard,
   ElectionResult, ForcedEvent, GameState, HistoryEntry, LegacySummary, Mentor, NpcContest, OfficeId,
-  PartyId, Player, PlayerStats, PmTenure, RegionId, Relationship, RelationshipKind, StatDelta,
+  PartyId, Player, PlayerStats, PmTenure, RegionId, Relationship, RelationshipKind, StatDelta, UkDepartmentId,
 } from '../types/game';
 import type { CreationInput } from './newGame';
 import { committeeChairNoun, committeeChairTitle, committeeDepartments, committeeNameFor } from '../data/committees';
 import { pairSpans } from './historySpans';
 import {
-  DEPARTMENTS, GREAT_OFFICES, OFFICES, cabinetOfficesFor, departmentInfo,
+  DEPARTMENTS, EQUALITIES_OFFICE, GREAT_OFFICES, OFFICES, PM_CHIEF_SEC, cabinetOfficesFor, departmentInfo,
   isGreatOffice, officeArena, officeTitle, officeTitleFor, officeTitleIn, translateOffice, isSpokespersonOffice,
+  seniorRungOf, specialistMinistersFor,
 } from '../data/offices';
 import { chamberAt, chamberOf, ministerialTitlesAt, nextFixedElectionDay } from '../data/chambers';
 import { leaderOfTitle, outsidePartyPolitics, partyNameIn, partyNameWithArticle } from '../data/parties';
@@ -286,7 +287,118 @@ export function playerOfficeTitle(state: GameState): string {
   ) {
     return `${deputyPrefix(state.government.deputyTitle, arena)} and ${base}`;
   }
-  return base;
+  return holdsEqualitiesBrief(state) ? `${base} and ${equalitiesTitle(state)}` : base;
+}
+
+// ---------- Women and Equalities, on top of a job ----------
+
+function equalitiesTitle(state: GameState): string {
+  return officeTitle(EQUALITIES_OFFICE, playerInGovernmentBloc(state));
+}
+
+/** is the brief still live: the same job, on the same side of the House */
+export function holdsEqualitiesBrief(state: GameState): boolean {
+  const brief = state.player.equalitiesBrief;
+  return !!brief && brief.officeId === state.player.officeId
+    && brief.inGov === playerInGovernmentBloc(state) && onFrontbenchTrack(state);
+}
+
+function takeEqualitiesBrief(state: GameState): void {
+  const officeId = state.player.officeId;
+  if (!officeId) return;
+  state.player.equalitiesBrief = { officeId, inGov: playerInGovernmentBloc(state) };
+  state.history.push({ kind: 'equalitiesBrief', date: state.day, action: 'start', label: equalitiesTitle(state) });
+}
+
+/** Close the brief once the job it came with has gone. Offices are lost by many
+ *  routes, so this reads what the player holds now rather than trusting each of
+ *  them to say so; called each turn, and wherever an office changes hands. */
+export function reconcileEqualitiesBrief(state: GameState): void {
+  if (!state.player.equalitiesBrief || holdsEqualitiesBrief(state)) return;
+  delete state.player.equalitiesBrief;
+  state.history.push({ kind: 'equalitiesBrief', date: state.day, action: 'end' });
+}
+
+/** how often a departmental job comes with the brief attached */
+const EQUALITIES_PAIRED_CHANCE = 0.015;
+
+function offersEqualitiesToo(state: GameState, rng: Rng, officeId: OfficeId): boolean {
+  const office = OFFICES[officeId];
+  return (state.arena ?? 'uk') === 'uk' && onFrontbenchTrack(state)
+    && office.tier >= 3 && !!office.department && !isGreatOffice(officeId)
+    && rng.chance(EQUALITIES_PAIRED_CHANCE);
+}
+
+// ---------- Chief Secretary to the Prime Minister ----------
+
+/** about one Prime Minister in three has one */
+const PM_CHIEF_SEC_CHANCE = 1 / 3;
+/** how close to the PM the player must be to be asked */
+const PM_CHIEF_SEC_MIN_RELATIONSHIP = 40;
+
+/** years served in ministerial or shadow ministerial rank (tier 3 and up) */
+function ministerialYears(state: GameState): number {
+  let days = 0;
+  let since: number | null = null;
+  for (const h of state.history) {
+    if (h.kind !== 'roleChange') continue;
+    const senior = !!h.officeId && (OFFICES[h.officeId]?.tier ?? 0) >= 3;
+    if (senior && since === null) since = h.date;
+    if (!senior && since !== null) { days += h.date - since; since = null; }
+  }
+  if (since !== null) days += state.day - since;
+  return days / 365;
+}
+
+/** would the PM ask the player: close to them, and senior enough to matter
+ *  without being the deputy or running a great office */
+export function canBePmChiefSec(state: GameState): boolean {
+  const tier = playerTier(state);
+  return (state.arena ?? 'uk') === 'uk' && playerInGovernment(state) && !playerIsLeader(state)
+    && relationshipValue(state, 'leader') >= PM_CHIEF_SEC_MIN_RELATIONSHIP
+    && !state.player.flags._isDeputyPM
+    && (tier === 4 ? !GREAT_OFFICES.includes(state.player.officeId!) : tier === 3 && ministerialYears(state) >= 2);
+}
+
+/** take the post off both benches (they swap at a change of government). Its
+ *  holder goes back to the backbenches. */
+function closePmChiefSec(state: GameState): void {
+  for (const side of ['cabinet', 'shadowCabinet'] as const) {
+    for (const post of state.government[side].filter((p) => p.officeId === PM_CHIEF_SEC)) {
+      const c = state.characters[post.characterId];
+      if (c?.officeId === PM_CHIEF_SEC) c.officeId = null;
+    }
+    state.government[side] = state.government[side].filter((p) => p.officeId !== PM_CHIEF_SEC);
+  }
+  if (state.player.officeId !== PM_CHIEF_SEC) return;
+  state.player.officeId = null;
+  state.player.officeSinceDay = null;
+  state.history.push({ kind: 'roleChange', arena: state.arena ?? 'uk', date: state.day, officeId: null, how: 'leftOffice' });
+  state.history.push({
+    kind: 'event', date: state.day,
+    headline: `${state.player.name} leaves Number 10 with the Prime Minister they served`,
+  });
+}
+
+/** The post is personal to a Prime Minister. When a new one arrives, by whatever
+ *  route, the last one's Chief Secretary goes and it is decided afresh whether
+ *  there is to be another. Called each turn. */
+export function reconcilePmChiefSec(state: GameState, rng: Rng): void {
+  const gv = state.government;
+  if ((state.arena ?? 'uk') !== 'uk' || gv.pmChiefSecDecidedFor === gv.pmId) return;
+  // the new PM's own reshuffle finds the player another job (`decideFormationFate`):
+  // leave them in post until they have had, and answered, that call
+  if (state.player.officeId === PM_CHIEF_SEC && playerInGovernment(state)
+    && (state.player.flags._npcLeaderReshuffleBy !== undefined
+      || state.forcedQueue.some((e) => e.kind === 'governmentFormation' || e.kind === 'reshuffleOffer'))) return;
+  closePmChiefSec(state);
+  gv.pmChiefSecDecidedFor = gv.pmId;
+  if (rng.chance(PM_CHIEF_SEC_CHANCE)) {
+    gv.cabinet.push({
+      officeId: PM_CHIEF_SEC,
+      characterId: newFrontbencher(state, rng, gv.governingParty, PM_CHIEF_SEC).id,
+    });
+  }
 }
 
 /** the player leads a party that is neither the government's nor the official
@@ -507,7 +619,7 @@ export function reconcileCharacterOffices(state: GameState): void {
     for (const post of state.government[side]) seated.add(`${post.characterId}:${post.officeId}`);
   }
   for (const c of Object.values(state.characters)) {
-    if (!c.officeId || !benchOffices(state).includes(c.officeId)) continue;
+    if (!c.officeId || !(c.officeId === PM_CHIEF_SEC || benchOffices(state).includes(c.officeId))) continue;
     if (!seated.has(`${c.id}:${c.officeId}`)) c.officeId = null;
   }
 }
@@ -603,7 +715,8 @@ export function eligibilityScore(state: GameState, targetOffice: OfficeId): numb
   const office = OFFICES[targetOffice];
   const bg = BACKGROUNDS[state.player.background];
   const deptBonus =
-    office.department && bg.deptAffinity.includes(office.department) ? bg.deptBonus : 0;
+    (office.department && bg.deptAffinity.includes(office.department))
+    || (targetOffice === 'attorney_general' && state.player.background === 'lawyer') ? bg.deptBonus : 0;
   // a small nudge toward the departments aligned with the player's chosen causes
   const causeBonus =
     office.department && causeDepartments(state.player.causes ?? []).has(office.department) ? 4 : 0;
@@ -655,18 +768,107 @@ function treasuryEntry(rng: Rng): OfficeId {
   return rng.chance(0.6) ? 'exchequer_sec' : 'financial_sec';
 }
 
+/** of the offers in departments that have them, how many are for a specialist
+ *  Minister of State. A few departments have none, so this comes to about one
+ *  ministerial offer in three overall. */
+const SPECIALIST_SHARE = 0.42;
+/** how often a ministerial offer is for Women and Equalities on its own */
+const EQUALITIES_CHANCE = 0.015;
+
+/** a front-bench minister's job in a department: the Treasury's own ladder, one of
+ *  the specialist titles, or the general Minister of State. The specialist and
+ *  equalities posts are Westminster's; a devolved chamber has its own ladder. */
+function ministerOffice(state: GameState, rng: Rng, dept: UkDepartmentId): OfficeId {
+  const uk = (state.arena ?? 'uk') === 'uk';
+  if (uk && rng.chance(EQUALITIES_CHANCE)) return EQUALITIES_OFFICE;
+  if (dept === 'treasury') return treasuryEntry(rng);
+  const specialists = uk
+    ? specialistMinistersFor(dept, state.day).filter((id) => id !== state.player.officeId)
+    : [];
+  return specialists.length > 0 && rng.chance(SPECIALIST_SHARE) ? rng.pick(specialists) : `min_${dept}`;
+}
+
+/** cabinet-rank posts outside the ordinary run of departments, each with its share
+ *  (%) of the offers being made */
+type SpecialPosts = [OfficeId, number][];
+/** the departments keep at least this share, however many of the others an MP
+ *  qualifies for (a Welsh barrister qualifies for nearly all of them) */
+const MIN_DEPARTMENT_SHARE = 30;
+const PM_CHIEF_SEC_SHARE = 3;
+
+/** draw one of the special posts, or null for a department */
+function pickSpecialPost(state: GameState, rng: Rng, posts: SpecialPosts): OfficeId | null {
+  const open = posts.filter(([id]) => id !== state.player.officeId);
+  const total = open.reduce((a, [, share]) => a + share, 0);
+  const scale = Math.min(1, (100 - MIN_DEPARTMENT_SHARE) / total);
+  let roll = rng.next() * 100;
+  for (const [id, share] of open) {
+    roll -= share * scale;
+    if (roll < 0) return id;
+  }
+  return null;
+}
+
+/** a minister stepping up to cabinet rank */
+function promotionPosts(state: GameState): SpecialPosts {
+  const home = REGION_OFFICE[state.player.region];
+  if ((state.arena ?? 'uk') !== 'uk') {
+    // a devolved cabinet has none of these posts. Any of them stands for one of its
+    // lesser briefs there (see translateOffice), and this share of such offers is
+    // what keeps Finance, Health and Education hard to reach.
+    return [['chiefWhip', 20], ['leader_house', 34]];
+  }
+  return [
+    ['chiefWhip', 12],
+    // an MP from one of the nations may be sent to run that nation's office; the
+    // Northern Ireland Secretary can be anyone
+    ...(home ? [[home, 25]] as SpecialPosts : []),
+    ...(home !== 'sos_ni' ? [['sos_ni', 7]] as SpecialPosts : []),
+    ['chief_sec', 10],
+    ['leader_house', 9],
+    ['chancellor_duchy', 5],
+    // the law officers are lawyers, nearly always
+    ['attorney_general', state.player.background === 'lawyer' ? 20 : 2],
+    ...(canBePmChiefSec(state) ? [[PM_CHIEF_SEC, PM_CHIEF_SEC_SHARE]] as SpecialPosts : []),
+  ];
+}
+
+/** a sitting cabinet minister being moved */
+function cabinetMovePosts(state: GameState): SpecialPosts {
+  if ((state.arena ?? 'uk') !== 'uk') return [];
+  const home = REGION_OFFICE[state.player.region];
+  return [
+    ...(home ? [[home, 8]] as SpecialPosts : []),
+    ['chancellor_duchy', 7],
+    ['leader_house', 4],
+    ['chief_sec', 2],
+    ...(state.player.background === 'lawyer' ? [['attorney_general', 5]] as SpecialPosts : []),
+    ...(canBePmChiefSec(state) ? [[PM_CHIEF_SEC, PM_CHIEF_SEC_SHARE]] as SpecialPosts : []),
+  ];
+}
+
+/** how often a cabinet minister being moved is moved down, to Minister of State */
+const DEMOTION_CHANCE = 0.01;
+
+/** a minister of state's job for a cabinet minister on the way down, or null */
+export function demotionFor(state: GameState, rng: Rng): OfficeId | null {
+  // a single-tier Executive has no junior rung to be sent to
+  if (playerTier(state) !== 4 || state.government.executive || !rng.chance(DEMOTION_CHANCE)) return null;
+  const dept = rng.pick(Object.keys(DEPARTMENTS) as UkDepartmentId[]);
+  return offerableOffice(state, rng, `min_${dept}`);
+}
+
 function deptOfficeId(
-  rng: Rng, bg: typeof BACKGROUNDS[keyof typeof BACKGROUNDS], tier: 3 | 4,
-  treasuryLadder = false
+  state: GameState, rng: Rng, tier: 3 | 4,
+  /** a front-bench minister's job, rather than a minor party's single spokesperson rung */
+  frontbench = false
 ): OfficeId {
-  const prefix = tier === 4 ? 'sos' : 'min';
-  const dept = bg.deptAffinity.length > 0 && rng.chance(0.5)
+  const bg = BACKGROUNDS[state.player.background];
+  const dept = (bg.deptAffinity.length > 0 && rng.chance(0.5)
     ? rng.pick(bg.deptAffinity)
-    : rng.pick(Object.keys(DEPARTMENTS)) as keyof typeof DEPARTMENTS;
-  // frontbench (major-party) entrants to the Treasury start low on the ladder;
-  // minor-party spokespeople keep the single min_* rung
-  if (tier === 3 && dept === 'treasury' && treasuryLadder) return treasuryEntry(rng);
-  return `${prefix}_${dept}`;
+    : rng.pick(Object.keys(DEPARTMENTS))) as UkDepartmentId;
+  if (tier === 4) return `sos_${dept}`;
+  return frontbench ? ministerOffice(state, rng, dept) : `min_${dept}`;
 }
 
 /** the next rung the player would plausibly be offered */
@@ -715,7 +917,7 @@ function computeNextOffice(state: GameState, rng: Rng): OfficeId | null {
       const dept = affinity.length > 0 && rng.chance(0.5) ? rng.pick(affinity) : rng.pick(others);
       return `min_${dept}`;
     }
-    return deptOfficeId(rng, bg, 3); // tier 0/1/2 → a first spokesperson brief
+    return deptOfficeId(state, rng, 3); // tier 0/1/2 → a first spokesperson brief
   }
 
   // career memory: a returning ex-minister on the backbenches isn't sent back
@@ -723,8 +925,8 @@ function computeNextOffice(state: GameState, rng: Rng): OfficeId | null {
   const peak = (state.player.flags._peakTier as number) ?? 0;
   if (tier === 0 && peak >= 3) {
     const comebackTier = rng.chance(0.6) ? peak : peak - 1;
-    if (comebackTier >= 4) return deptOfficeId(rng, bg, 4);
-    if (comebackTier === 3) return deptOfficeId(rng, bg, 3, true);
+    if (comebackTier >= 4) return deptOfficeId(state, rng, 4);
+    if (comebackTier === 3) return deptOfficeId(state, rng, 3, true);
     // peak was a whip/PPS — fall through to the normal ladder
   }
 
@@ -733,17 +935,14 @@ function computeNextOffice(state: GameState, rng: Rng): OfficeId | null {
     // the usual PPS/whip apprenticeship
     const s = state.player.stats;
     if (s.competence > 65 && s.profile > 55 && s.partyStanding > 60 && rng.chance(0.15)) {
-      return deptOfficeId(rng, bg, 3, true);
+      return deptOfficeId(state, rng, 3, true);
     }
     return rng.chance(0.55) ? 'pps' : 'whip';
   }
   if (tier === 1 || tier === 2) {
     // a sitting Whip is the natural pick for promotion into the whips' office
     if (state.player.officeId === 'whip' && rng.chance(0.2)) return 'chiefWhip';
-    const dept = bg.deptAffinity.length > 0 && rng.chance(0.5)
-      ? rng.pick(bg.deptAffinity)
-      : rng.pick(Object.keys(DEPARTMENTS)) as keyof typeof DEPARTMENTS;
-    return dept === 'treasury' ? treasuryEntry(rng) : `min_${dept}`;
+    return deptOfficeId(state, rng, 3, true);
   }
   if (tier === 3) {
     // "new ministerial role" (a lateral move to a fresh brief) is the common
@@ -756,24 +955,11 @@ function computeNextOffice(state: GameState, rng: Rng): OfficeId | null {
       const dept = bg.deptAffinity.length > 0 && rng.chance(0.4)
         ? rng.pick(bg.deptAffinity)
         : rng.pick(others);
-      return dept === 'treasury' ? treasuryEntry(rng) : `min_${dept}`;
+      return ministerOffice(state, rng, dept as UkDepartmentId);
     }
-    // a tier-4 promotion is usually a Secretary of State, but occasionally the
-    // Chief Whip (a parallel cabinet-rank role in the whips' office)
-    if (rng.chance(0.2)) return 'chiefWhip';
-    // an MP from one of the nations may be sent to run that nation's office
-    const regionOffice = REGION_OFFICE[state.player.region];
-    if (regionOffice && rng.chance(0.25)) return regionOffice;
-    // the Northern Ireland Secretary can be anyone — no playable party fields NI
-    // MPs, so it isn't region-locked in practice
-    if (rng.chance(0.05)) return 'sos_ni';
-    // rarely, the Chief Secretary to the Treasury (junior cabinet)
-    if (rng.chance(0.08)) return 'chief_sec';
-    // or the Attorney General — a tier-4 law officer (ranks like the Chief
-    // Secretary), in government or as Shadow Attorney General in opposition
-    if (rng.chance(0.06)) return 'attorney_general';
-    // or the Leader of the House — a tier-4 cabinet post running Commons business
-    if (rng.chance(0.07)) return 'leader_house';
+    // a tier-4 promotion is usually a Secretary of State, but there are other seats
+    const special = pickSpecialPost(state, rng, promotionPosts(state));
+    if (special) return special;
     const dept = current && rng.chance(0.45)
       ? current
       : bg.deptAffinity.length > 0 && rng.chance(0.4)
@@ -784,8 +970,10 @@ function computeNextOffice(state: GameState, rng: Rng): OfficeId | null {
   if (tier === 4) {
     // a sitting Cabinet minister is reshuffled AROUND the Cabinet — a sideways move to
     // a different department (or, occasionally, a promotion into a great office of state)
-    // so they don't sit in one brief for a decade. Only departmental Secretary-of-State
-    // targets, so it always reads as a lateral shuffle, never a demotion.
+    // so they don't sit in one brief for a decade. Every target is of cabinet rank, so it
+    // reads as a lateral shuffle; a real step down is `demotionFor`, and says so.
+    const special = pickSpecialPost(state, rng, cabinetMovePosts(state));
+    if (special) return special;
     const cur = state.player.officeId;
     const current = cur ? OFFICES[cur].department : undefined;
     if (cur && OFFICES[cur].department && !GREAT_OFFICES.includes(cur) && rng.chance(0.22)) {
@@ -812,8 +1000,8 @@ export function recordPeakTier(state: GameState): void {
 /** a target office on which the Deputy-PM / First-Secretary overlay can sit */
 function deputyEligibleOffice(officeId: OfficeId): boolean {
   // a full cabinet office: a departmental Secretary of State (not the Chief
-  // Secretary), or the non-departmental Leader of the House
-  return officeId === 'leader_house'
+  // Secretary), the Chancellor of the Duchy or the Leader of the House
+  return officeId === 'leader_house' || officeId === 'chancellor_duchy'
     || (OFFICES[officeId]?.tier === 4 && !!OFFICES[officeId]?.department && officeId !== 'chief_sec');
 }
 
@@ -848,7 +1036,7 @@ export function giveOffice(
   recordPeakTier(state);
   // only government/opposition players occupy a tracked cabinet seat; minor-party
   // spokesperson roles are not part of any NPC bench
-  if (onFrontbenchTrack(state) && benchOffices(state).includes(officeId)) {
+  if (onFrontbenchTrack(state) && (officeId === PM_CHIEF_SEC || benchOffices(state).includes(officeId))) {
     // displace the NPC holder — drop them to the backbenches so they don't keep a
     // stale title (a "ghost minister" who later shows the wrong role in a contest)
     const side = frontbenchSide(state);
@@ -857,6 +1045,7 @@ export function giveOffice(
     if (displaced) displaced.officeId = null;
     setFrontbenchPost(state, side, officeId, 'player');
   }
+  reconcileEqualitiesBrief(state);
   state.history.push({
     kind: 'roleChange', arena: state.arena ?? 'uk', date: state.day, officeId, how,
     roleSide: currentRoleSide(state), partyId: state.player.partyId,
@@ -865,6 +1054,11 @@ export function giveOffice(
 
 function removePlayerFromFrontbench(state: GameState, rng: Rng): void {
   const prev = state.player.officeId;
+  // the PM's Chief Secretary was the PM's choice of person: nobody inherits it
+  if (prev === PM_CHIEF_SEC) {
+    state.government.cabinet = state.government.cabinet.filter((p) => p.officeId !== PM_CHIEF_SEC);
+    return;
+  }
   if (onFrontbenchTrack(state) && prev && benchOffices(state).includes(prev)) {
     // the Executive's formation may already have handed the post to another
     // party's minister; that holder is not replaced
@@ -884,6 +1078,7 @@ export function stripOffice(
   clearPlayerDeputyPM(state);
   state.player.officeId = null;
   state.player.officeSinceDay = null;
+  reconcileEqualitiesBrief(state);
   state.history.push({ kind: 'roleChange', arena: state.arena ?? 'uk', date: state.day, officeId: null, how });
 }
 
@@ -1092,8 +1287,13 @@ export function runReshuffle(state: GameState, rng: Rng, emergency = false): voi
   // days apart and the first appointment is overwritten before it can mean anything.
   const tenureYears = (state.day - (state.player.officeSinceDay ?? state.day)) / 365;
   const justAppointed = state.player.officeId != null && tenureYears < 0.75 && !emergency;
-  const target = ((tier === 4 && tenureYears < 2.5 && !emergency) || justAppointed)
-    ? null : nextOfficeFor(state, rng);
+  const settled = (tier === 4 && tenureYears < 2.5 && !emergency) || justAppointed;
+  const demotedTo = settled ? null : demotionFor(state, rng);
+  if (demotedTo) {
+    state.forcedQueue.push({ kind: 'reshuffleOffer', payload: { officeId: demotedTo, demotion: true } });
+    return;
+  }
+  const target = settled ? null : nextOfficeFor(state, rng);
   if (target) {
     const score = eligibilityScore(state, target) + rng.normal(0, 6);
     if (score >= offerThreshold(target)) {
@@ -1109,10 +1309,11 @@ export function runReshuffle(state: GameState, rng: Rng, emergency = false): voi
   const currentOffice = state.player.officeId ? OFFICES[state.player.officeId] : null;
   const sidewaysChance = currentOffice?.tier === 4 ? 0.15 : 0.3;
   if (currentOffice?.department && !justAppointed && rng.chance(sidewaysChance)) {
-    const prefix = currentOffice.tier === 4 ? 'sos' : 'min';
-    const otherDepts = (Object.keys(DEPARTMENTS) as (keyof typeof DEPARTMENTS)[])
+    const otherDepts = (Object.keys(DEPARTMENTS) as UkDepartmentId[])
       .filter((d) => d !== currentOffice.department);
-    const sidewaysTo = offerableOffice(state, rng, `${prefix}_${rng.pick(otherDepts)}`);
+    const dept = rng.pick(otherDepts);
+    const sidewaysTo = offerableOffice(
+      state, rng, currentOffice.tier === 4 ? `sos_${dept}` : ministerOffice(state, rng, dept));
     if (sidewaysTo && sidewaysTo !== state.player.officeId) {
       state.forcedQueue.push({
         kind: 'reshuffleOffer',
@@ -1430,6 +1631,10 @@ export function decideFormationFate(state: GameState, rng: Rng): { fate: Formati
 
   // any government office (cabinet, Minister of State, whip or PPS) — a sitting minister
   // whom the new leader keeps, moves or sacks. The handler already excludes the leader.
+  if (cur === PM_CHIEF_SEC) {
+    // the job was the last PM's to give; a former holder is found another
+    return { fate: 'moved', officeId: deptOfficeId(state, rng, 4) };
+  }
   if (cur) {
     const score = eligibilityScore(state, cur) + leaderVal * 0.25 + rng.normal(0, 8) - (scandal ? 18 : 0);
     if (score < 44 || (scandal && rng.chance(0.6))) return { fate: 'sacked' };
@@ -2719,6 +2924,62 @@ function reseatPlayerInExecutive(state: GameState, rng: Rng, playerWonSeat: bool
   });
 }
 
+/** The player's party has reached a front bench, or crossed between them, and the
+ *  brief they held becomes the matching job there. With `promote` the party has
+ *  come up from outside the top two, and its spokesperson on a brief is the
+ *  obvious Secretary of State (or shadow) for it: a party that does well takes its
+ *  people up with it. The leader can still pass them over. */
+function takeUpBrief(state: GameState, rng: Rng, opts: { nowInGov: boolean; promote: boolean }): void {
+  const held = state.player.officeId;
+  if (!held) return;
+  // a joint Executive's departments are shared out by party, not taken up
+  const senior = opts.promote && !state.government.executive ? seniorRungOf(held) : null;
+  const expected = senior ? titleInLiveChamber(state, senior, opts.nowInGov) : playerOfficeTitle(state);
+  // the "Emily Thornberry effect": a shadow minister / spokesperson usually slots
+  // straight into the matching brief, but the incoming leader occasionally passes
+  // them over. More likely with weak party standing / competence — ~2% at the top,
+  // ~14% at the bottom, 5-7% for a middling frontbencher.
+  const s = state.player.stats;
+  const snubChance = clamp(0.06 + (55 - (s.partyStanding + s.competence) / 2) * 0.0025, 0.02, 0.15);
+  if (rng.chance(snubChance)) {
+    if (rng.chance(0.7)) {
+      // passed over entirely — back to the backbenches
+      stripOffice(state, rng, 'leftOffice');
+      state.history.push({
+        kind: 'event', date: state.day,
+        headline: `${state.player.name} is overlooked for ${expected} and returns to the backbenches`,
+      });
+    } else {
+      // handed a lesser brief instead of the job they shadowed
+      giveOffice(state, rng, deptOfficeId(state, rng, 3), 'appointed');
+      state.history.push({
+        kind: 'event', date: state.day,
+        headline: `${state.player.name} is passed over for ${expected} and handed a junior brief`,
+      });
+    }
+  } else {
+    if (senior) {
+      giveOffice(state, rng, senior, 'promoted');
+    } else {
+      // the equalities brief crosses the floor with the job it came with
+      if (state.player.equalitiesBrief?.officeId === held && !holdsEqualitiesBrief(state)) {
+        reconcileEqualitiesBrief(state);
+        takeEqualitiesBrief(state);
+      }
+      state.history.push({
+        kind: 'roleChange', arena: state.arena ?? 'uk', date: state.day, officeId: held, how: 'continued',
+        roleSide: currentRoleSide(state), partyId: state.player.partyId,
+      });
+    }
+    state.history.push({
+      kind: 'event', date: state.day,
+      headline: opts.nowInGov
+        ? `${state.player.name} takes office as ${expected}`
+        : `${state.player.name} becomes ${expected}`,
+    });
+  }
+}
+
 export function applyElectionAftermath(
   state: GameState,
   rng: Rng,
@@ -2849,6 +3110,8 @@ export function applyElectionAftermath(
       return fitted ? [{ ...e, payload: { ...e.payload, officeId: fitted } }] : [];
     });
   } else if (changeOfGovernment) {
+    // the outgoing PM's Chief Secretary has no counterpart in opposition
+    closePmChiefSec(state);
     // the frontbenches swap across the despatch box
     const oldCabinet = state.government.cabinet;
     state.government.cabinet = state.government.shadowCabinet;
@@ -3034,7 +3297,8 @@ export function applyElectionAftermath(
   // if the player's party fell off the frontbench track, they lose office
   const onTrack = plan
     ? onFrontbenchTrack(state)
-    : state.player.partyId === newGov || state.player.partyId === newOpp;
+    // the coalition deal above may have made another party the official opposition
+    : state.player.partyId === newGov || state.player.partyId === newOpp || onFrontbenchTrack(state);
   if (state.player.officeId && state.player.officeId !== 'speaker' && !playerIsLeader(state) && !onTrack) {
     stripOffice(state, rng, 'leftOffice');
   }
@@ -3051,42 +3315,10 @@ export function applyElectionAftermath(
     state.player.officeId !== 'speaker' &&
     !playerIsLeader(state)
   ) {
-    const nowInGov = plan ? playerInGovernmentBloc(state) : state.player.partyId === newGov;
-    const expected = playerOfficeTitle(state);
-    // the "Emily Thornberry effect": a shadow minister / spokesperson usually slots
-    // straight into the matching brief, but the incoming leader occasionally passes
-    // them over. More likely with weak party standing / competence — ~2% at the top,
-    // ~14% at the bottom, 5-7% for a middling frontbencher.
-    const s = state.player.stats;
-    const snubChance = clamp(0.06 + (55 - (s.partyStanding + s.competence) / 2) * 0.0025, 0.02, 0.15);
-    if (rng.chance(snubChance)) {
-      if (rng.chance(0.7)) {
-        // passed over entirely — back to the backbenches
-        stripOffice(state, rng, 'leftOffice');
-        state.history.push({
-          kind: 'event', date: state.day,
-          headline: `${state.player.name} is overlooked for ${expected} and returns to the backbenches`,
-        });
-      } else {
-        // handed a lesser brief instead of the job they shadowed
-        giveOffice(state, rng, deptOfficeId(rng, BACKGROUNDS[state.player.background], 3), 'appointed');
-        state.history.push({
-          kind: 'event', date: state.day,
-          headline: `${state.player.name} is passed over for ${expected} and handed a junior brief`,
-        });
-      }
-    } else {
-      state.history.push({
-        kind: 'roleChange', arena: state.arena ?? 'uk', date: state.day, officeId: state.player.officeId, how: 'continued',
-        roleSide: currentRoleSide(state), partyId: state.player.partyId,
-      });
-      state.history.push({
-        kind: 'event', date: state.day,
-        headline: nowInGov
-          ? `${state.player.name} takes office as ${expected}`
-          : `${state.player.name} becomes ${expected}`,
-      });
-    }
+    takeUpBrief(state, rng, {
+      nowInGov: plan ? playerInGovernmentBloc(state) : state.player.partyId === newGov,
+      promote: !wasOnTrack && onFrontbenchTrack(state),
+    });
   }
 
   // defeated leaders usually resign
@@ -3424,7 +3656,11 @@ export function dissolveCoalition(state: GameState, rng: Rng): void {
   state.government.majority = workingMajorityIn(state.seats, gov, state.arena);
   state.government.arrangement = state.government.majority > 0 ? 'majority' : 'minority';
   // the former partner is no longer in the government bloc — it may now be the opposition
+  const wasOnTrack = onFrontbenchTrack(state);
   recomputeOpposition(state, rng);
+  if (!wasOnTrack && onFrontbenchTrack(state) && state.player.officeId && !playerIsLeader(state)) {
+    takeUpBrief(state, rng, { nowInGov: false, promote: true });
+  }
 }
 
 /** Player-initiated coalition exit. Junior partner → the player loses their government
@@ -3540,10 +3776,13 @@ export function materializeForced(state: GameState, rng: Rng, ev: ForcedEvent): 
     case 'reshuffleOffer': {
       const officeId = ev.payload?.officeId as OfficeId;
       const sideways = ev.payload?.sideways === true;
-      const title = officeTitleFor(officeId, {
+      const demotion = ev.payload?.demotion === true;
+      const jobTitle = officeTitleFor(officeId, {
         inGovernment: playerInGovernmentBloc(state),
         minorPartyName: minorPartyNameOf(state),
       });
+      const equalities = !demotion && ev.payload?.unityOffer !== true && offersEqualitiesToo(state, rng, officeId);
+      const title = equalities ? `${jobTitle} and ${equalitiesTitle(state)}` : jobTitle;
       const from = onMinorPartyTrack(state)
         ? `the ${PARTIES[state.player.partyId].shortName} leader's office`
         : playerInGovernment(state) ? 'Number 10' : "the Leader's office";
@@ -3556,10 +3795,21 @@ export function materializeForced(state: GameState, rng: Rng, ev: ForcedEvent): 
           ? ` You would keep your post as ${deputyPrefix(state.government.deputyTitle, state.arena ?? 'uk')} alongside the new brief.`
           : ` Taking it means giving up your post as ${deputyPrefix(state.government.deputyTitle, state.arena ?? 'uk')}.`)
         : '';
+      const office = from === 'Number 10' ? 'Number 10' : "The Leader's office";
+      if (demotion) {
+        const inCabinet = playerInGovernmentBloc(state);
+        return {
+          cardId: `forced_offer_${state.day}`,
+          kind: 'reshuffleOffer',
+          title: 'A step down',
+          body: `${office} calls, and the voice is a little too warm. You are leaving the ${inCabinet ? 'cabinet' : 'shadow cabinet'}. There is a job for you still, as ${title}, a rung below the one you have. Take it, or go to the back benches.` + deputyLine,
+          choices: [{ label: 'Accept the demotion' }, { label: 'Resign instead' }],
+          payload: { officeId, advance: rng.int(7, 14), demotion: true, forced: true },
+        };
+      }
       // a sideways/demotion move can arrive as a forced "accept or resign" push half the
       // time (a promotion or a first-rung offer is never forced — there's a free decline)
       const forced = sideways && !!state.player.officeId && rng.chance(0.5);
-      const office = from === 'Number 10' ? 'Number 10' : "The Leader's office";
       // a friend who owes you can spare you the standing cost of a lateral move —
       // any banked favour counts (favours are one currency; kind records who owes you)
       const reshuffleFavour = (state.player.favours ?? [])[0];
@@ -3579,6 +3829,7 @@ export function materializeForced(state: GameState, rng: Rng, ev: ForcedEvent): 
           choices: forcedChoices,
           payload: {
             officeId, advance: rng.int(7, 14), keepDeputy, forced: true,
+            ...(equalities ? { equalities: true } : {}),
             ...(reshuffleFavour ? { favourKind: reshuffleFavour.kind } : {}),
           },
         };
@@ -3600,7 +3851,7 @@ export function materializeForced(state: GameState, rng: Rng, ev: ForcedEvent): 
         choices: unityOffer
           ? [{ label: 'Accept — serve in the new government' }, { label: 'Decline — the king over the water' }]
           : [{ label: 'Accept the job' }, { label: 'Politely decline' }],
-        payload: { officeId, advance: rng.int(7, 14), keepDeputy, ...(unityOffer ? { unityOffer: true } : {}) },
+        payload: { officeId, advance: rng.int(7, 14), keepDeputy, ...(unityOffer ? { unityOffer: true } : {}), ...(equalities ? { equalities: true } : {}) },
       };
     }
     case 'dismissal': {
@@ -4721,12 +4972,28 @@ export function resolveForcedChoice(
       if (choiceIndex === 0) {
         const promoted = OFFICES[officeId].tier > playerTier(state);
         giveOffice(state, rng, officeId, promoted ? 'promoted' : 'appointed', card.payload?.keepDeputy === true);
-        gain('partyStanding', 6, 'Standing');
-        gain('profile', 8, 'Profile');
-        const title = officeTitleFor(officeId, {
+        if (card.payload?.equalities === true) takeEqualitiesBrief(state);
+        const jobTitle = officeTitleFor(officeId, {
           inGovernment: playerInGovernmentBloc(state),
           minorPartyName: minorPartyNameOf(state),
         });
+        if (card.payload?.demotion === true) {
+          gain('partyStanding', -4, 'Standing');
+          gain('profile', -3, 'Profile');
+          adjustRelationship(state, 'leader', 3);
+          push('Leader', 3);
+          state.history.push({
+            kind: 'event', date: state.day,
+            headline: `${state.player.name} demoted to ${jobTitle}`,
+          });
+          return {
+            text: `You take it. The car goes, the seat at the table goes, and by evening you are ${jobTitle}. The papers call it a demotion because it is one. The leader's office notes that you did not make a scene.`,
+            deltas,
+          };
+        }
+        gain('partyStanding', 6, 'Standing');
+        gain('profile', 8, 'Profile');
+        const title = holdsEqualitiesBrief(state) ? `${jobTitle} and ${equalitiesTitle(state)}` : jobTitle;
         state.history.push({
           kind: 'event', date: state.day,
           headline: `${state.player.name} appointed ${title}`,
@@ -4768,7 +5035,7 @@ export function resolveForcedChoice(
         gain('partyStanding', -4, 'Standing');
         state.history.push({
           kind: 'event', date: state.day,
-          headline: `${state.player.name} resigns rather than accept the move`,
+          headline: `${state.player.name} resigns rather than accept ${card.payload?.demotion === true ? 'a demotion' : 'the move'}`,
         });
         return {
           text: 'You will not be shuffled like a card. You tell them no, and hand back the job rather than take the one you were given. The back benches it is — head high, conscience clear, and the leader\'s office furious.',
@@ -7815,7 +8082,7 @@ function snapshotMentor(state: GameState): Mentor {
     h.kind === 'enteredParliament' || h.kind === 'election' ||
     // concurrent-overlay roles a backbencher/minister can hold (select-committee
     // chairmanships, Deputy PM / First Secretary) so the mentor timeline is complete
-    h.kind === 'committeeTenure' || h.kind === 'deputyOverlay');
+    h.kind === 'committeeTenure' || h.kind === 'deputyOverlay' || h.kind === 'equalitiesBrief');
   const pmTenures: PmTenure[] = (state.pmHistory ?? [])
     .filter((t) => t.characterId === 'player')
     .map((t) => ({ ...t }));
@@ -8633,11 +8900,11 @@ export function buildLegacy(state: GameState): LegacySummary {
         : undefined;      const sideTitle = entryArena !== 'uk'
         ? officeTitleIn(entry.officeId, inGov, entryArena, entry.date, minorPartyName)
         : officeTitleFor(entry.officeId, { inGovernment: inGov, minorPartyName });
-      if (office.tier === 4 && (office.id === 'chief_sec' || office.id === 'chiefWhip')) {
+      if (office.tier === 4 && (office.id === 'chief_sec' || office.id === PM_CHIEF_SEC || office.id === 'chiefWhip')) {
         // a senior post, but not a full cabinet seat — its own rung below cabinet
         level = Math.max(level, 1);
         everChiefRole = true;
-        const score = (inGov ? 1000 : 0) + (office.id === 'chiefWhip' ? 5 : 0);
+        const score = (inGov ? 1000 : 0) + (office.id === 'chiefWhip' ? 5 : office.id === PM_CHIEF_SEC ? 3 : 0);
         if (score > chiefScore) {
           chiefScore = score;
           chiefTitle = sideTitle;

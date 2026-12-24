@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ArenaId, DepartmentId, GameState, OfficeId, PartyId } from '../types/game';
 import type { RoleSide } from '../engine/career';
-import { useGameStore } from '../store/gameStore';
+import { MAX_CAREERS, useGameStore } from '../store/gameStore';
 import { useUiStore } from '../store/uiStore';
 import { Avatar } from '../avatar/Avatar';
 import { PARTIES, counterpartParty, partyNameIn, playablePartiesFor } from '../data/parties';
@@ -113,10 +113,13 @@ export function timelineRowsFromHistory(
   const committee: TimelineRow[] = buildCommitteeSpans(history).map((c) => ({
     title: committeeChairTitle(c.dept, c.arena), start: c.start, end: close(c.end),
   }));
+  const equalities: TimelineRow[] = pairSpans(history, 'equalitiesBrief', (e) => ({ label: e.label })).map((s) => ({
+    title: s.label ?? 'Minister for Women and Equalities', start: s.start, end: close(s.end),
+  }));
   const mayoral: TimelineRow[] = mayorSpans(history).map((m) => ({
     title: m.label, start: m.start, end: close(m.end),
   }));
-  return [...office, ...deputy, ...committee, ...mayoral].sort((a, b) => b.start - a.start);
+  return [...office, ...deputy, ...committee, ...equalities, ...mayoral].sort((a, b) => b.start - a.start);
 }
 
 /** the live career timeline. Once the career is over, an office still "open" ended
@@ -145,8 +148,9 @@ export function ProfileScreen({ game }: { game: GameState }) {
   const callForPmResignation = useGameStore((s) => s.callForPmResignation);
   const callForLeaderResignation = useGameStore((s) => s.callForLeaderResignation);
   const slots = useGameStore((s) => s.slots);
-  const saveToSlot = useGameStore((s) => s.saveToSlot);
-  const overwriteSlot = useGameStore((s) => s.overwriteSlot);
+  const activeId = useGameStore((s) => s.activeId);
+  const saveCopy = useGameStore((s) => s.saveCopy);
+  const saveStatus = useGameStore((s) => s.saveStatus);
   const requestConfirm = useUiStore((s) => s.requestConfirm);
   const setAgendaEditorOpen = useUiStore((s) => s.setAgendaEditorOpen);
   const setMentorHistoryOpen = useUiStore((s) => s.setMentorHistoryOpen);
@@ -556,13 +560,13 @@ export function ProfileScreen({ game }: { game: GameState }) {
         </button>
       )}
 
-      {(player.hasSeat || player.mayor || isOutsideLeader(game)) && (
+      {saveStatus !== 'unavailable' && (player.hasSeat || player.mayor || isOutsideLeader(game)) && (
         <button
           className="btn"
           style={{ textAlign: 'center', marginBottom: 8 }}
           onClick={() => { setSavedMsg(false); setSaving(true); }}
         >
-          Save game
+          Save a copy
         </button>
       )}
 
@@ -603,15 +607,16 @@ export function ProfileScreen({ game }: { game: GameState }) {
       {saving && (
         <SaveModal
           game={game}
-          slots={slots}
-          onSaveNew={(name) => { saveToSlot(name); finishSave(); }}
-          onOverwrite={(id, name) => { overwriteSlot(id, name); finishSave(); }}
+          full={slots.length >= MAX_CAREERS}
+          others={slots.filter((s) => s.id !== activeId)}
+          onSaveNew={(name) => { saveCopy(name); finishSave(); }}
+          onOverwrite={(id, name) => { saveCopy(name, id); finishSave(); }}
           onClose={() => setSaving(false)}
         />
       )}
       {savedMsg && (
         <p style={{ textAlign: 'center', color: 'var(--success)', fontWeight: 600, marginTop: 4 }}>
-          Saved ✓
+          Copy saved ✓
         </p>
       )}
     </div>
@@ -624,21 +629,25 @@ export function ProfileScreen({ game }: { game: GameState }) {
 }
 
 function SaveModal({
-  game, slots, onSaveNew, onOverwrite, onClose,
+  game, full, others, onSaveNew, onOverwrite, onClose,
 }: {
   game: GameState;
-  slots: { id: string; name: string; legacyLabel: string }[];
+  full: boolean;
+  /** the careers a copy may replace: any but the one being played */
+  others: { id: string; name: string; legacyLabel: string }[];
   onSaveNew: (name: string) => void;
   onOverwrite: (id: string, name: string) => void;
   onClose: () => void;
 }) {
   const [name, setName] = useState(`${game.player.name} — ${playerOfficeTitle(game)}`);
-  const full = slots.length >= 3;
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card card" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-        <h3 className="modal-title">Save game</h3>
+        <h3 className="modal-title">Save a copy</h3>
+        <p className="modal-message" style={{ marginBottom: 10 }}>
+          Your career saves itself as you play. A copy stays at this moment, so you can come back to it.
+        </p>
         <input
           className="nc-input"
           style={{ width: '100%', marginBottom: 14 }}
@@ -649,10 +658,10 @@ function SaveModal({
         {full ? (
           <>
             <p className="modal-message" style={{ marginBottom: 10 }}>
-              All 3 save slots are full — choose one to overwrite:
+              All {MAX_CAREERS} save slots are full — choose one to replace:
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 12 }}>
-              {slots.map((s) => (
+              {others.map((s) => (
                 <button key={s.id} className="btn" style={{ textAlign: 'left' }}
                   onClick={() => onOverwrite(s.id, name)}>
                   <strong>{s.name}</strong>

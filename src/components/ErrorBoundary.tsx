@@ -1,4 +1,5 @@
 import React from 'react';
+import { createIdbBackend } from '../store/saveBackend';
 
 interface Props {
   children: React.ReactNode;
@@ -9,8 +10,7 @@ interface State {
 }
 
 /** Top-level safety net: if any screen throws during render, show a recoverable
- *  fallback instead of a blank white screen. The "Start a new game" action clears
- *  the persisted save (in case a corrupt game state caused the crash) and reloads. */
+ *  fallback instead of a blank white screen. The way out leaves every save alone. */
 export class ErrorBoundary extends React.Component<Props, State> {
   state: State = { hasError: false };
 
@@ -22,20 +22,13 @@ export class ErrorBoundary extends React.Component<Props, State> {
     console.error('Westminster.sim: render error', error, info.componentStack);
   }
 
-  private startFresh = () => {
+  private backToMenu = async () => {
+    // the career on screen keeps its slot; it just isn't reopened on launch, in
+    // case it is what caused the crash
     try {
-      // drop only the live game (the usual culprit) and keep named saves; if the
-      // blob can't be parsed, clear the lot so the next launch is guaranteed clean
-      const raw = localStorage.getItem('westminstersim-save');
-      const parsed = raw ? JSON.parse(raw) : null;
-      if (parsed?.state) {
-        parsed.state.game = null;
-        localStorage.setItem('westminstersim-save', JSON.stringify(parsed));
-      } else {
-        localStorage.removeItem('westminstersim-save');
-      }
-    } catch {
-      try { localStorage.removeItem('westminstersim-save'); } catch { /* ignore */ }
+      await createIdbBackend().setActive(null);
+    } catch (e) {
+      console.error('Westminster.sim: could not close the career', e);
     }
     window.location.reload();
   };
@@ -49,10 +42,10 @@ export class ErrorBoundary extends React.Component<Props, State> {
           <div className="card" style={{ maxWidth: 420, textAlign: 'center' }}>
             <h2 style={{ marginTop: 0 }}>Something went wrong</h2>
             <p style={{ color: 'var(--muted)' }}>
-              The game hit an unexpected error. You can start a new game to recover — your
-              named saves are kept unless they were the cause.
+              The game hit an unexpected error. Your careers are still saved: go back to the menu
+              to load one or start another.
             </p>
-            <button className="btn" onClick={this.startFresh}>Start a new game</button>
+            <button className="btn" onClick={this.backToMenu}>Back to the menu</button>
           </div>
         </div>
       </div>

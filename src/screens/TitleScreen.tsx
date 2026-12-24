@@ -1,4 +1,4 @@
-import { useGameStore } from '../store/gameStore';
+import { MAX_CAREERS, useGameStore } from '../store/gameStore';
 import { useUiStore } from '../store/uiStore';
 import { PRIVACY_URL } from '../config';
 import './TitleScreen.css';
@@ -7,22 +7,14 @@ export function TitleScreen() {
   const game = useGameStore((s) => s.game);
   const slots = useGameStore((s) => s.slots);
   const setLanding = useUiStore((s) => s.setLanding);
-  const requestConfirm = useUiStore((s) => s.requestConfirm);
+  const setReplaceId = useUiStore((s) => s.setReplaceId);
 
   const hasSave = game !== null || slots.length > 0;
 
   const beginNew = () => {
-    if (game) {
-      requestConfirm({
-        title: 'Start a new career?',
-        message: 'This replaces your current (auto-saved) game. Any named saves are kept.',
-        confirmLabel: 'New career',
-        danger: true,
-        onConfirm: () => setLanding('create'),
-      });
-    } else {
-      setLanding('create');
-    }
+    // a new career takes a slot of its own; with none free, choose which to give up
+    setReplaceId(null);
+    setLanding(slots.length >= MAX_CAREERS ? 'replace' : 'create');
   };
 
   return (
