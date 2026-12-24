@@ -19,7 +19,7 @@ import {
   npcReshuffle, npcFrontbencherRetires, playerInGovernment, playerInGovernmentBloc,
   canHoldOffice, reconcilePlayerDeputy, reconcilePlayerOffice, reconcileEqualitiesBrief, reconcilePmChiefSec, demotionFor, canChairCommittee, pickCommittee,
   resolvePendingContests, cabinetAuthorityPressure, decideFormationFate,
-  noteReshuffle, reshuffleOnCooldown, frontbenchParty, withdrawMayorCandidacy, markSeatCandidacy,
+  noteReshuffle, reconcileBenchSeats, reshuffleOnCooldown, frontbenchParty, withdrawMayorCandidacy, markSeatCandidacy,
   onMinorPartySide,
 } from './career';
 import {
@@ -634,6 +634,8 @@ function nextStepCore(state: GameState, rng: Rng): void {
     return;
   }
 
+  // ministers who have gone do not keep their seats at the table
+  reconcileBenchSeats(state, rng);
   // the Deputy-PM / First-Secretary overlay never survives into opposition
   reconcilePlayerDeputy(state);
   // nor does an office from a chamber the player has left
