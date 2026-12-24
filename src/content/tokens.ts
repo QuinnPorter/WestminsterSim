@@ -5,6 +5,6 @@ export const CARD_TOKEN_KEYS = [
   'leader', 'pm', 'lo', 'whip', 'rival', 'ally', 'mentor', 'journalist', 'constituency', 'department',
   'committee', 'cmtdept', 'party', 'govparty', 'oppparty', 'house', 'housefull', 'hill', 'member', 'members',
   'head', 'headoffice', 'government', 'nation', 'speaker', 'otherleader', 'otherparty', 'othergov',
-  'mayoralty', 'city',
+  'mayoralty', 'city', 'caucus',
 ] as const;
 export type CardToken = typeof CARD_TOKEN_KEYS[number];

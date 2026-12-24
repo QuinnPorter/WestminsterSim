@@ -28,6 +28,7 @@ import { CAUSE_COLLISION_CARDS } from './causeCollision';
 import { REGION_CARDS } from './regionCards';
 import { DEVOLVED_SCENERY_CARDS } from './devolvedScenery';
 import { EVENTS_EXTRA_CARDS } from './eventsExtra';
+import { CAUCUS_CARDS } from './caucus';
 
 import { DEVOLVED_CARDS } from './devolved';
 import { SCOTLAND_CARDS } from './nations/scotland';
@@ -82,6 +83,7 @@ export const ALL_CARDS: DecisionCard[] = [
   ...REGION_CARDS,
   ...DEVOLVED_SCENERY_CARDS,
   ...EVENTS_EXTRA_CARDS,
+  ...CAUCUS_CARDS,
   ...DEVOLVED_CARDS,
   ...SCOTLAND_CARDS,
   ...WALES_CARDS,

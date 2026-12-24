@@ -1,7 +1,7 @@
 import {
   ArenaId, CabinetPost, CauseId, Character, ContestState, DepartmentId, DevolvedArenaId, DrawnCard,
   ElectionResult, ForcedEvent, GameState, HistoryEntry, LegacySummary, Mentor, NpcContest, OfficeId,
-  PartyId, Player, PlayerStats, PmTenure, RegionId, Relationship, RelationshipKind, StatDelta, UkDepartmentId,
+  PartyId, Player, PlayerStats, PmTenure, RegionId, Relationship, RelationshipKind, StatDelta, UkDepartmentId, Wing,
 } from '../types/game';
 import type { CreationInput } from './newGame';
 import { committeeChairNoun, committeeChairTitle, committeeDepartments, committeeNameFor } from '../data/committees';
@@ -51,6 +51,10 @@ import {
   relationshipValue, replaceLeader,
 } from './relationships';
 import { applyPollingShock, gainStat } from './effects';
+import { clearCommitteeChair } from './committeeChair';
+import {
+  caucusContestBonus, leaderWing, newLeaderWarmth, resetWing, stampWing, wingEdge,
+} from './wings';
 import { titleCase } from './strings';
 import { Rng, clamp } from './rng';
 
@@ -454,22 +458,6 @@ function setCommitteeChair(state: GameState, dept: DepartmentId): void {
   }
 }
 
-/** relinquish the chair (on taking office, losing the seat, or being voted out) */
-function clearCommitteeChair(state: GameState, reason: 'tookOffice' | 'lostSeat' | 'votedOut' | 'resigned'): void {
-  const dept = state.player.committeeChair;
-  if (!dept) return;
-  state.player.committeeChair = null;
-  delete state.player.flags._committeeChair;
-  // close the concurrent tenure span in the career timeline
-  state.history.push({ kind: 'committeeTenure', date: state.day, action: 'end', dept });
-  if (reason === 'tookOffice') {
-    state.history.push({
-      kind: 'event', date: state.day,
-      headline: `${state.player.name} stands down as ${committeeChairNoun(state.arena)} of the ${committeeNameFor(dept, state.arena)} to take office`,
-    });
-  }
-}
-
 export type RoleSide = 'gov' | 'opp' | 'minor';
 
 /** the gov / official-opposition / minor-party framing for the player's CURRENT
@@ -556,6 +544,8 @@ function newFrontbencher(state: GameState, rng: Rng, party: PartyId, officeId: O
   const c = generateCharacter(rng, usedNamesOf(state), {
     partyId: party, officeId, competenceMean: 55,
   }, npcIdCounter(state));
+  // whoever leads the party picked them, and tends to pick their own
+  if (officeId !== 'leader') stampWing(c, leaderWing(state, party));
   state.characters[c.id] = c;
   return c;
 }
@@ -736,7 +726,7 @@ function followOwnLeader(state: GameState, rng: Rng): void {
   const party = state.player.partyId;
   const leader = state.characters[party === governingParty ? pmId : party === oppositionParty ? loId : ''];
   if (!leader?.active || leader.partyId !== party || getRelationship(state, 'leader')?.characterId === leader.id) return;
-  replaceLeader(state, leader.id, rng.int(-5, 5));
+  replaceLeader(state, leader.id, rng.int(-5, 5) + newLeaderWarmth(state, leader.id));
 }
 
 /** Hand on any front-bench seat whose holder has gone: the player after losing the
@@ -1483,12 +1473,14 @@ export function benchPoolFor(state: GameState, party: PartyId): Character[] {
     .sort((a, b) => b.competence - a.competence);
 }
 
-/** score a candidate for appointment under a given emphasis */
-function appointeeScore(c: Character, tilt: ReshuffleTilt, rng: Rng): number {
+/** score a candidate for appointment under a given emphasis, with a small edge
+ *  to the leader's own wing */
+function appointeeScore(c: Character, tilt: ReshuffleTilt, rng: Rng, wing: Wing | null): number {
   const loy = c.loyalty ?? 0;
-  if (tilt === 'loyalty') return loy * 1.4 + c.competence * 0.4 + rng.normal(0, 6);
-  if (tilt === 'talent') return c.competence * 1.4 + loy * 0.2 + rng.normal(0, 6);
-  return c.competence * 0.8 + loy * 0.6 + rng.normal(0, 8); // balance
+  const edge = wingEdge(c, wing);
+  if (tilt === 'loyalty') return loy * 1.4 + c.competence * 0.4 + edge + rng.normal(0, 6);
+  if (tilt === 'talent') return c.competence * 1.4 + loy * 0.2 + edge + rng.normal(0, 6);
+  return c.competence * 0.8 + loy * 0.6 + edge + rng.normal(0, 8); // balance
 }
 
 /** choose who to promote into `officeId`, drawn from the party's real bench pool by
@@ -1507,10 +1499,11 @@ function pickAppointee(
   }
   // score each candidate ONCE (drawing the noise inside a sort comparator would make
   // it inconsistent), then take the strongest
+  const wing = leaderWing(state, party);
   let chosen = workingPool[0];
-  let best = appointeeScore(chosen, tilt, rng);
+  let best = appointeeScore(chosen, tilt, rng, wing);
   for (let i = 1; i < workingPool.length; i++) {
-    const s = appointeeScore(workingPool[i], tilt, rng);
+    const s = appointeeScore(workingPool[i], tilt, rng, wing);
     if (s > best) { best = s; chosen = workingPool[i]; }
   }
   const idx = workingPool.indexOf(chosen);
@@ -1588,10 +1581,11 @@ function runBenchChurn(
     const o = OFFICES[officeId];
     return (GREAT_OFFICES.includes(officeId) ? 100 : 0) + (o?.tier ?? 0) * 10 + (o?.rank ?? 0);
   };
-  const moverScore = (c: Character) =>
+  const wing = leaderWing(state, party);
+  const moverScore = (c: Character) => wingEdge(c, wing) + (
     tilt === 'loyalty' ? (c.loyalty ?? 0) * 1.2 + c.competence * 0.4 + rng.normal(0, 8)
     : tilt === 'talent' ? c.competence * 1.2 + (c.loyalty ?? 0) * 0.2 + rng.normal(0, 8)
-    : c.competence * 0.7 + (c.loyalty ?? 0) * 0.5 + rng.normal(0, 10);
+    : c.competence * 0.7 + (c.loyalty ?? 0) * 0.5 + rng.normal(0, 10));
   const lateralChance = (officeId: OfficeId) => {
     let base = GREAT_OFFICES.includes(officeId) ? 0.6 : 0.35;
     if (tilt === 'talent') base += 0.12;
@@ -1793,6 +1787,7 @@ export function leadershipBaseSupport(state: GameState): number {
       (state.player.flags._isDeputyPM ? 12 : 0) +
       // a respected select-committee chair is a credible backbench figure
       (state.player.committeeChair || state.player.flags._wasCommitteeChair ? 3 : 0) +
+      caucusContestBonus(state) +
       // a narrow last defeat earns "next time it's yours" credit (cleared next contest)
       nearMiss -
       3 * state.player.rebellionCount -
@@ -1835,6 +1830,7 @@ export function leadershipRecordScore(state: GameState): number {
       0.30 * publicAppeal +
       (state.player.flags._isDeputyPM ? 8 : 0) +
       (state.player.committeeChair || state.player.flags._wasCommitteeChair ? 3 : 0) +
+      caucusContestBonus(state) +
       nearMiss -
       3 * state.player.rebellionCount -
       6 * pastLosses -
@@ -2725,7 +2721,8 @@ export function resolveNpcLeadership(
 
   if (party === state.player.partyId) {
     const seed = clamp(
-      5 + state.player.stats.partyStanding / 8 - state.player.rebellionCount * 4 + rng.int(-8, 8),
+      5 + state.player.stats.partyStanding / 8 - state.player.rebellionCount * 4 + rng.int(-8, 8)
+        + newLeaderWarmth(state, winner.id),
       -30, 30
     );
     replaceLeader(state, winner.id, seed);
@@ -2865,12 +2862,13 @@ export function resolvePendingContests(state: GameState, rng: Rng): void {
   state.pendingContests = remaining;
 }
 
-function makePlayerLeader(state: GameState, rng: Rng, opts: { softMandate?: boolean } = {}): void {
+export function makePlayerLeader(state: GameState, rng: Rng, opts: { softMandate?: boolean } = {}): void {
   const party = state.player.partyId;
   // the player won: keep the debts they made (honoured/broken at the reshuffle), and
   // discard any pledges owed TO them (they are the leader now — those are moot)
   settlePledges(state, 'player');
   removePlayerFromFrontbench(state, rng);
+  clearCommitteeChair(state, 'becameLeader');
   state.player.officeId = 'leader';
   state.player.officeSinceDay = state.day;
   // record the polling the player inherits, so "failed to improve" can bite later;
@@ -8147,7 +8145,7 @@ function snapshotMentor(state: GameState): Mentor {
     h.kind === 'enteredParliament' || h.kind === 'election' ||
     // concurrent-overlay roles a backbencher/minister can hold (select-committee
     // chairmanships, Deputy PM / First Secretary) so the mentor timeline is complete
-    h.kind === 'committeeTenure' || h.kind === 'deputyOverlay' || h.kind === 'equalitiesBrief');
+    h.kind === 'committeeTenure' || h.kind === 'deputyOverlay' || h.kind === 'equalitiesBrief' || h.kind === 'caucusTenure');
   const pmTenures: PmTenure[] = (state.pmHistory ?? [])
     .filter((t) => t.characterId === 'player')
     .map((t) => ({ ...t }));
@@ -8262,13 +8260,18 @@ function installProtege(state: GameState, rng: Rng, input: CreationInput, oldSea
     officeId: null, officeSinceDay: null, rebellionCount: 0, flags: {},
     seatId, hasSeat: true, enteredParliament: state.day,
     causes: (input.causes ?? []).slice(0, 3), favours: [], promises: [],
+    ...(input.wing ? { wing: input.wing } : {}),
   };
   state.player = player;
 
   // a fresh personal circle, reusing the sitting leader / whip of the chosen party
   const rels: Relationship[] = [];
   const leaderId = partyLeaderId(state, rng, party);
-  if (leaderId && leaderId !== 'player') rels.push({ characterId: leaderId, kind: 'leader', value: rng.int(-5, 15) });
+  if (leaderId && leaderId !== 'player') {
+    rels.push({
+      characterId: leaderId, kind: 'leader', value: rng.int(-5, 15) + newLeaderWarmth(state, leaderId),
+    });
+  }
   const whipId = partyWhipId(state, rng, party);
   if (whipId && whipId !== 'player') rels.push({ characterId: whipId, kind: 'chiefWhip', value: rng.int(-5, 10) });
   const mentorChar = generateCharacter(rng, usedNamesOf(state), {
@@ -8354,6 +8357,7 @@ export function changeParty(state: GameState, rng: Rng, newParty: PartyId): void
     });
   }
   state.forcedQueue = state.forcedQueue.filter((e) => e.kind !== 'mayorDraft' && e.kind !== 'mayorElection');
+  resetWing(state);
   state.player.partyId = newParty;
   state.player.rebellionCount = 0;
 
@@ -9003,6 +9007,8 @@ export function buildLegacy(state: GameState): LegacySummary {
   const everDeputyPM = !!state.player.flags._everDeputyPM;
   const deputyArena = (state.player.flags._everDeputyArena as ArenaId | undefined) ?? 'uk';
   const everCommitteeChair = !!state.player.flags._wasCommitteeChair;
+  const caucuses = pairSpans(state.history, 'caucusTenure', (e) => ({ name: e.name }))
+    .map((s) => ({ name: s.name, days: (s.end ?? state.day) - s.start }));
   // the chamber of the last committee chaired, for the title's noun (only the
   // span's start entry carries the arena)
   const committeeSpans = pairSpans(state.history, 'committeeTenure', (e) => ({ arena: e.arena ?? 'uk' }));
@@ -9082,6 +9088,7 @@ export function buildLegacy(state: GameState): LegacySummary {
     // in the shared rundown alike
     headOfGovernmentTitle: headArena === 'uk' ? 'Prime Minister' : 'First Minister',
     ...firstMinisterRecord(state),
+    ...(caucuses.length > 0 ? { caucusChaired: caucuses.reduce((a, b) => (b.days > a.days ? b : a)).name } : {}),
     ...(everMayor ? {
       wasMayor: true,
       yearsAsMayor: Math.floor(mayorDays / 365),

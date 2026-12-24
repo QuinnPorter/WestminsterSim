@@ -1,6 +1,6 @@
 import {
   ArenaId, AvatarConfig, BackgroundId, CabinetPost, CauseId, Character, DevolvedArenaId, Era,
-  GameState, Gender, PartyId, Player, RegionId, Relationship,
+  GameState, Gender, PartyId, Player, RegionId, Relationship, Wing,
 } from '../types/game';
 import { PARLIAMENTS } from '../data/parliaments';
 import { PARTIES } from '../data/parties';
@@ -15,6 +15,7 @@ import { catchUpArena, startInNation, ukEraFor } from './arena';
 import { polledPartiesForEra } from '../data/parties';
 import { workingMajorityIn } from './seats';
 import { seedNiBallot } from './polling';
+import { newLeaderWarmth, stampOpeningBenches } from './wings';
 
 export interface CreationInput {
   name: string;
@@ -27,6 +28,8 @@ export interface CreationInput {
   era: Era;
   /** broad causes chosen at the agenda step (0–3) */
   causes?: CauseId[];
+  /** the wing of the party, picked at the same step; omitted = the centre */
+  wing?: Wing;
   seed?: number;
   /** a protégé only: fight the by-election in a seat the party holds in this
    *  region rather than the mentor's own (the Commons only) */
@@ -38,7 +41,7 @@ export interface CreationInput {
   devolvedElection?: string;
 }
 
-export const SAVE_VERSION = 14;
+export const SAVE_VERSION = 15;
 
 function buildPlayer(input: CreationInput, seatId: string, startDay: number): Player {
   const mods = BACKGROUNDS[input.background].statMods;
@@ -66,6 +69,7 @@ function buildPlayer(input: CreationInput, seatId: string, startDay: number): Pl
     hasSeat: true,
     enteredParliament: startDay,
     causes: (input.causes ?? []).slice(0, 3),
+    ...(input.wing ? { wing: input.wing } : {}),
     favours: [],
     promises: [],
   };
@@ -285,6 +289,12 @@ export function createNewGame(input: CreationInput): GameState {
     state.government.deputyTitle = 'dpm';
     seatCoalitionCabinet(state, rng);
   }
+
+  // each front bench was picked by its own leader, and the player's leader has
+  // a first impression of the wing they come from
+  stampOpeningBenches(state);
+  const leaderRel = state.relationships.find((r) => r.kind === 'leader');
+  if (leaderRel) leaderRel.value += newLeaderWarmth(state, leaderRel.characterId);
 
   if (devolvedStart) {
     // run the Commons forward to the day the devolved legislature was elected,

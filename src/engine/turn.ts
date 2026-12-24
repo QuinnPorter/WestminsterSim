@@ -8,6 +8,7 @@ import { applyEffects } from './effects';
 import { resolveTokens } from './cardEngine';
 import { outcomeAsChamber, speakAsChamber } from './chamberVoice';
 import { updatePolling, samplePolling } from './polling';
+import { takeCaucus } from './wings';
 import { Rng } from './rng';
 
 /** apply the player's choice to the current card and attach the outcome */
@@ -43,6 +44,9 @@ export function resolveChoiceCore(game: GameState, rng: Rng, choiceIndex: number
     }
     if (triggered === 'leadershipChallenge') {
       openPlayerChallenge(game, rng);
+    }
+    if (triggered === 'takeCaucus' && !takeCaucus(game)) {
+      text = 'By the time you say yes, they have heard about your other commitments. The chair goes to somebody with fewer of them.';
     }
     if (triggered === 'coalitionBreak') {
       dissolveCoalition(game, rng);

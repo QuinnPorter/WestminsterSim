@@ -2,7 +2,7 @@ import { GameDay, HistoryEntry } from '../types/game';
 
 /** the history kinds recorded as paired start/end entries: the concurrent
  *  tracks of the career timeline */
-type PairedKind = 'deputyOverlay' | 'committeeTenure' | 'equalitiesBrief' | 'mayoralty';
+type PairedKind = 'deputyOverlay' | 'committeeTenure' | 'equalitiesBrief' | 'mayoralty' | 'caucusTenure';
 type PairedEntry = Extract<HistoryEntry, { action: 'start' | 'end' }>;
 type EntryOf<K extends PairedKind> = Extract<PairedEntry, { kind: K }>;
 

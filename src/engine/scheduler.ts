@@ -42,6 +42,8 @@ import { runElection } from './election';
 import { applyPollingShock, gainStat } from './effects';
 import { calibratedPolling, partyPolling, pollingLead, lastElectionShares, updatePolling } from './polling';
 import { yearOf, monthOf } from './clock';
+import { reconcileCommitteeChair } from './committeeChair';
+import { reconcileCaucus } from './wings';
 import { Rng, sideRng } from './rng';
 import { seatsForMajorityIn } from './seats';
 
@@ -634,6 +636,9 @@ function nextStepCore(state: GameState, rng: Rng): void {
     return;
   }
 
+  // a committee chair or a caucus does not outlast the back benches
+  reconcileCommitteeChair(state);
+  reconcileCaucus(state);
   // ministers who have gone do not keep their seats at the table
   reconcileBenchSeats(state, rng);
   // the Deputy-PM / First-Secretary overlay never survives into opposition

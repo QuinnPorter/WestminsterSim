@@ -12,6 +12,7 @@ import { getRelationship, relationshipName } from './relationships';
 import {
   playerInGovernmentBloc, playerTier, playerIsLeader, playerLeaderRole, onMinorPartyTrack,
 } from './career';
+import { caucusBlocker, caucusName, opposedToLeader } from './wings';
 import { Rng } from './rng';
 import { stormontStoodOn } from './collapse';
 import { executiveInBeing, isJointExecutive } from './executive';
@@ -111,6 +112,7 @@ export function resolveTokens(state: GameState, text: string): string {
     // the mayor's office and place
     mayoralty: mayoralty?.name ?? 'the mayoralty',
     city: mayoralty?.city ?? 'the city',
+    caucus: caucusName(state),
   };
   return text.replace(/\{(\w+)\}/g, (m, key: string) => (map as Record<string, string>)[key] ?? m);
 }
@@ -201,6 +203,8 @@ export function cardEligible(state: GameState, card: DecisionCard): boolean {
   if (req.era && !req.era.includes(state.startEra)) return false;
   if (req.causeIn && !req.causeIn.some((c) => state.player.causes?.includes(c))) return false;
   if (req.causesAll && !req.causesAll.every((c) => state.player.causes?.includes(c))) return false;
+  if (req.caucus === 'leading' && !state.player.caucus) return false;
+  if (req.caucus === 'invitable' && caucusBlocker(state) !== null) return false;
   // any banked favour counts — favours are one currency; kind records who owes you
   if (req.hasFavour && !(state.player.favours ?? []).length) return false;
   if (req.region && !req.region.includes(state.player.region)) return false;
@@ -237,6 +241,8 @@ export function cardEligible(state: GameState, card: DecisionCard): boolean {
 const SAME_TAG_PENALTY = 0.3;
 /** ministers still get the odd constituency/personal card — just fewer */
 const SENIOR_LOCAL_PENALTY = 0.45;
+/** the whips lean harder on a member from the leader's opposite wing */
+const WING_TENSION = 1.25;
 
 export function drawCard(
   state: GameState,
@@ -258,12 +264,14 @@ export function drawCard(
   const lastPrimaryTag = lastCard?.tags[0];
   const senior = playerTier(state) >= 3;
   const leader = playerIsLeader(state);
+  const opposed = opposedToLeader(state);
   return rng.pickWeighted(eligible, (c) => {
     let w = c.weight;
     if (lastPrimaryTag && c.tags[0] === lastPrimaryTag) w *= SAME_TAG_PENALTY;
     if (senior && (c.tags[0] === 'constituency' || c.tags[0] === 'personal')) {
       w *= SENIOR_LOCAL_PENALTY;
     }
+    if (opposed && c.wingTension) w *= WING_TENSION;
     // as leader/PM, governance dominates: heavily down-weight any card that
     // isn't a leader-tier (minTier 5) governance card
     if (leader && (c.requires?.minTier ?? 0) < 5) {

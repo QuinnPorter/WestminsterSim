@@ -154,6 +154,9 @@ export type TraitId =
 
 export type Gender = 'm' | 'f' | 'nb';
 
+/** where a politician stands within their own party */
+export type Wing = 'left' | 'centre' | 'right';
+
 export interface Character {
   id: string;
   name: string;
@@ -171,6 +174,9 @@ export interface Character {
    *  Rises when the player appoints/keeps them, falls when sacked or passed over.
    *  Drives loyalty-vs-talent trade-offs in cabinet-building and coup pressure. */
   loyalty?: number;
+  /** set where a leader's choice coloured it; otherwise read off the id and
+   *  name. Always through `wingOf` (engine/wings.ts). */
+  wing?: Wing;
 }
 
 export type RelationshipKind =
@@ -257,10 +263,25 @@ export interface Player {
   enteredParliament: GameDay;
   /** broad causes chosen at career start (0–3) — mostly aesthetic + light weighting */
   causes: CauseId[];
+  /** the wing of their party they have picked; absent = never picked, which
+   *  reads as the centre. Always through `playerWing` (engine/wings.ts). */
+  wing?: Wing;
+  /** the party caucus they chair, below cabinet rank in the Commons */
+  caucus?: CaucusRole;
   /** banked favours the player can spend at key moments */
   favours: Favour[];
   /** job promises made or received during leadership contests — the debt ledger */
   promises: Pledge[];
+}
+
+/** a caucus the player chairs: a wing of the party, organised */
+export interface CaucusRole {
+  name: string;
+  wing: Wing;
+  partyId: PartyId;
+  since: GameDay;
+  /** the player started it, so it grows from small; otherwise it was already there */
+  founded: boolean;
 }
 
 /** the player as a directly elected mayor (`data/mayoralties.ts`) */
@@ -513,6 +534,8 @@ export type HistoryEntry =
       arena?: ArenaId }
   /** the Women and Equalities brief held on top of a job: its own timeline track */
   | { kind: 'equalitiesBrief'; date: GameDay; action: 'start' | 'end'; label?: string }
+  /** a spell chairing a party caucus: its own timeline track */
+  | { kind: 'caucusTenure'; date: GameDay; action: 'start' | 'end'; name: string }
   /** a spell as a directly elected mayor: its own timeline track. The end entry
    *  carries the mayoral elections won in the spell. */
   | { kind: 'mayoralty'; date: GameDay; action: 'start' | 'end'; mayoralty: string; label: string; electionsWon?: number }
@@ -672,6 +695,8 @@ export interface LegacySummary {
   wasMayor?: boolean;
   yearsAsMayor?: number;
   mayoralElectionsWon?: number;
+  /** the party caucus they chaired longest */
+  caucusChaired?: string;
 }
 
 // ---- arenas ----

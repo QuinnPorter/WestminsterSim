@@ -58,6 +58,9 @@ interface UiState {
   /** whether the in-game agenda editor modal is open */
   agendaEditorOpen: boolean;
   setAgendaEditorOpen: (v: boolean) => void;
+  /** whether the found-a-caucus modal is open */
+  caucusOpen: boolean;
+  setCaucusOpen: (v: boolean) => void;
   /** whether the general-elections history modal is open */
   electionsOpen: boolean;
   setElectionsOpen: (v: boolean) => void;
@@ -92,6 +95,8 @@ export const useUiStore = create<UiState>((set) => ({
   setProtege: (v) => set({ protege: v }),
   agendaEditorOpen: false,
   setAgendaEditorOpen: (v) => set({ agendaEditorOpen: v }),
+  caucusOpen: false,
+  setCaucusOpen: (v) => set({ caucusOpen: v }),
   electionsOpen: false,
   setElectionsOpen: (v) => set({ electionsOpen: v }),
   seatHistoryOpen: false,
