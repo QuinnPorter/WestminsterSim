@@ -1,18 +1,19 @@
-import { DrawnCard, GameState } from '../types/game';
+import { DrawnCard, GameState, NpcContest } from '../types/game';
 import { DecisionCard } from '../types/content';
 import { departmentInfo, OFFICES } from '../data/offices';
 import { chamberAt, nationOfRegion } from '../data/chambers';
-import { partyNameIn } from '../data/parties';
+import { partyNameIn, partyNameWithArticle } from '../data/parties';
 import { committeeNameFor } from '../data/committees';
 import { heldMayoralty } from '../data/mayoralties';
 import { isOutsideLeader } from './outsideLeader';
 import { CardToken } from '../content/tokens';
 
-import { getRelationship, relationshipName } from './relationships';
+import { characterName, getRelationship, relationshipName } from './relationships';
 import {
   playerInGovernmentBloc, playerTier, playerIsLeader, playerLeaderRole, onMinorPartyTrack,
 } from './career';
 import { caucusBlocker, caucusName, opposedToLeader } from './wings';
+import { discontentStage, isWounded } from './letters';
 import { Rng } from './rng';
 import { stormontStoodOn } from './collapse';
 import { executiveInBeing, isJointExecutive } from './executive';
@@ -73,6 +74,7 @@ export function resolveTokens(state: GameState, text: string): string {
   // devolved administration of the player's nation; in a devolved chamber, the UK
   // government. Both are simulated, so they have a real leader and a real party.
   const other = otherGovernment(state);
+  const contest = contestElsewhere(state);
   // the mayoralty held or sought, successor office included
   const mayoralty = heldMayoralty(state.player, state.day);
   // typed against the token list, so the two cannot drift
@@ -113,8 +115,20 @@ export function resolveTokens(state: GameState, text: string): string {
     mayoralty: mayoralty?.name ?? 'the mayoralty',
     city: mayoralty?.city ?? 'the city',
     caucus: caucusName(state),
+    // another party's leadership contest: the party, its front-runner and one of the rest
+    contestparty: contest ? partyNameWithArticle(contest.party, arena) : 'the other party',
+    contestfront: contest ? characterName(state, contest.contenders[0]) : 'the front-runner',
+    contestother: contest ? characterName(state, contest.contenders[1] ?? contest.contenders[0]) : 'the outsider',
   };
   return text.replace(/\{(\w+)\}/g, (m, key: string) => (map as Record<string, string>)[key] ?? m);
+}
+
+/** a leadership contest under way in the governing or the main opposition party,
+ *  where that is not the player's own */
+function contestElsewhere(state: GameState): NpcContest | undefined {
+  const g = state.government;
+  return state.pendingContests?.find((c) => c.party !== state.player.partyId
+    && (c.party === g.governingParty || c.party === g.oppositionParty));
 }
 
 /** the leader, party and name of the government the player is NOT part of: the
@@ -205,6 +219,9 @@ export function cardEligible(state: GameState, card: DecisionCard): boolean {
   if (req.causesAll && !req.causesAll.every((c) => state.player.causes?.includes(c))) return false;
   if (req.caucus === 'leading' && !state.player.caucus) return false;
   if (req.caucus === 'invitable' && caucusBlocker(state) !== null) return false;
+  if (req.letters === 'wounded' ? !(playerIsLeader(state) && isWounded(state))
+    : req.letters && discontentStage(state) < (req.letters === 'plot' ? 2 : 1)) return false;
+  if (req.contestElsewhere && !contestElsewhere(state)) return false;
   // any banked favour counts — favours are one currency; kind records who owes you
   if (req.hasFavour && !(state.player.favours ?? []).length) return false;
   if (req.region && !req.region.includes(state.player.region)) return false;

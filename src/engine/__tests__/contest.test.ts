@@ -56,7 +56,7 @@ function runContest(seed: number, stats: Stats, ballotPick = 1): boolean {
   game.player.stats = { ...stats };
   openLeadershipVacancy(game, rng, 'con');
   let stage = 0;
-  while (game.forcedQueue.length > 0 && stage < 16) {
+  while (game.forcedQueue.length > 0 && stage < 24) {
     const ev = game.forcedQueue.shift()!;
     const card = materializeForced(game, rng, ev);
     const pick = card.kind === 'leadershipStand' ? 0 : Math.min(ballotPick, card.choices.length - 1);
@@ -93,7 +93,7 @@ describe('leadership contest calibration', () => {
       game.player.stats = { ...MIDDLING };
       openLeadershipVacancy(game, rng, 'con');
       let reachedFinal = false; let stage = 0;
-      while (game.forcedQueue.length > 0 && stage < 16) {
+      while (game.forcedQueue.length > 0 && stage < 24) {
         const ev = game.forcedQueue.shift()!;
         if (ev.kind === 'leadershipBallot' && ev.payload?.finalRound) reachedFinal = true;
         const card = materializeForced(game, rng, ev);
@@ -140,27 +140,31 @@ describe('leadership contest structure', () => {
   });
 
   it('runs dynamic ballots that shed ≥1 candidate each, down to a members\' final', () => {
-    const game = makeGame(4321);
-    const rng = new Rng(99);
-    game.player.officeId = 'sos_treasury';
-    game.player.stats = { profile: 95, partyStanding: 95, competence: 95, constituencyApproval: 80, integrity: 72 };
-    openLeadershipVacancy(game, rng, 'con');
-    const ballotSizes: number[] = [];
-    const titles: string[] = [];
+    // even a strong candidate can fall early, so take the first who reaches the final
+    let ballotSizes: number[] = [];
+    let titles: string[] = [];
     let finalTitle = '';
-    let stage = 0;
-    while (game.forcedQueue.length > 0 && stage < 16) {
-      const ev = game.forcedQueue.shift()!;
-      const card = materializeForced(game, rng, ev);
-      if (ev.kind === 'leadershipBallot') {
-        const t = ev.payload?.tallies as Record<string, number>;
-        ballotSizes.push(Object.keys(t).length);
-        titles.push(card.title);
-        if (ev.payload?.finalRound) finalTitle = card.title;
+    for (let seed = 99; seed < 130 && !finalTitle; seed++) {
+      const game = makeGame(4321);
+      const rng = new Rng(seed);
+      game.player.officeId = 'sos_treasury';
+      game.player.stats = { profile: 95, partyStanding: 95, competence: 95, constituencyApproval: 80, integrity: 72 };
+      openLeadershipVacancy(game, rng, 'con');
+      ballotSizes = []; titles = [];
+      let stage = 0;
+      while (game.forcedQueue.length > 0 && stage < 24) {
+        const ev = game.forcedQueue.shift()!;
+        const card = materializeForced(game, rng, ev);
+        if (ev.kind === 'leadershipBallot') {
+          const t = ev.payload?.tallies as Record<string, number>;
+          ballotSizes.push(Object.keys(t).length);
+          titles.push(card.title);
+          if (ev.payload?.finalRound) finalTitle = card.title;
+        }
+        const pick = 0; // work the party: courting the members first is a good way to be knocked out
+        resolveForcedChoice(game, rng, card, pick);
+        stage++;
       }
-      const pick = 0; // work the party: courting the members first is a good way to be knocked out
-      resolveForcedChoice(game, rng, card, pick);
-      stage++;
     }
     expect(ballotSizes.length).toBeGreaterThanOrEqual(2);
     for (let i = 1; i < ballotSizes.length; i++) {

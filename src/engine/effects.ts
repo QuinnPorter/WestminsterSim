@@ -1,3 +1,4 @@
+import { easeDiscontent } from './letters';
 import { GameState, PartyId, StatDelta } from '../types/game';
 import { EffectSpec } from '../types/content';
 import { arenaPolledParties, ballotParties } from './polling';
@@ -99,6 +100,8 @@ export function applyEffects(state: GameState, spec: EffectSpec): StatDelta[] {
       spec.pollingShock.delta
     );
   }
+
+  if (spec.discontent) easeDiscontent(state, -spec.discontent);
 
   if (spec.setFlags) {
     for (const [flag, value] of Object.entries(spec.setFlags)) {

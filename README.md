@@ -63,13 +63,20 @@ reshuffles, leadership vacancies, max stats).
   — as leader — interactive reshuffles of your own cabinet (and a Cabinet-tab
   "Sack" button). You can resign any office at will (as leader, an NPC succeeds
   you) and your career remembers its peak, so a principled resignation doesn't
-  send you back to the bottom. Leadership contests are six-stage affairs against
-  3–6 named rivals (declaration → two ballots → hustings → endorsement → final
-  head-to-head), and losing carries a real cost. You can also cross the floor to
+  send you back to the bottom. Leadership contests are run against 3–6
+  named rivals, each shown with their wing: find the nominations (15% of your MPs in
+  a big party), survive the MPs' ballots, then win the members over a campaign in
+  which something always goes sideways. Losing carries a real cost. You can also cross the floor to
   another party, at a price the voters will name. As PM or LO, general elections
   become a seven-stage make-or-break campaign that genuinely moves the polls; a
   living opposition reshuffles itself and changes its own leaders between
   elections, and NPC PMs call late-term or snap elections and occasionally resign.
+- **Holding on** — a player who leads a party answers to their own MPs
+  (`src/engine/letters.ts`). Letters of no confidence build from bad polls,
+  rebellions, scandal, a weak front bench and long service, and the game hints at
+  them without giving a number. Enough of them force a vote: below half and you are
+  out, below 60% you are wounded for a year. Losing an election and fighting on
+  always means a vote. Stormont's parties keep their own way of doing it.
 - **Wings** — every politician sits on the left, centre or right of their own party
   (`src/engine/wings.ts`; Northern Ireland's parties are left out). You pick yours, and
   a front bench drifts slightly towards its leader's. A new leader from your wing
@@ -79,7 +86,11 @@ reshuffles, leadership vacancies, max stats).
 - **Elections** — 650 synthetic constituencies generated to match the real
   starting parliament, swung by a regional-sensitivity model from national
   polling (random walk + mean reversion + cost-of-governing drag + event
-  shocks). Your seat gets a personal vote from constituency approval.
+  shocks), with each region also going a little its own way. At Westminster votes
+  move mostly between neighbouring parties (`src/engine/voteFlow.ts`), and the
+  polls settle on a slowly drifting support for each party, with a rare realignment
+  after a disaster (`src/engine/support.ts`). Two big parties are the usual result
+  and not a rule. Your seat gets a personal vote from constituency approval.
 - **Saves** — up to six careers, each in its own IndexedDB record
   (`src/store/saveBackend.ts`) and written after every decision; a write that
   fails is retried and shown to the player. The single localStorage blob older

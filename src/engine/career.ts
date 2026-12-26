@@ -51,7 +51,8 @@ import {
   adjustRelationship, averageColleagueWarmth, characterName, getRelationship,
   relationshipValue, replaceLeader,
 } from './relationships';
-import { applyPollingShock, gainStat } from './effects';
+import { STAT_LABELS, applyPollingShock, gainStat } from './effects';
+import { CONTEST_MOMENTS, ContestMoment } from '../content/contestMoments';
 import {
   CLEAR_WIN, clearTheAir, confidenceShare, easeDiscontent, isWounded, surviveVote, usesLetters,
 } from './letters';
@@ -2310,6 +2311,11 @@ function queueMembersFinal(state: GameState, contest: ContestState, finalistId: 
   });
 }
 
+/** the thing that goes sideways in this campaign */
+function momentOf(payload: Record<string, unknown> | undefined): ContestMoment {
+  return CONTEST_MOMENTS[(payload?.moment as number) ?? 0] ?? CONTEST_MOMENTS[0];
+}
+
 /** the openings a hostile press can dig into at the scrutiny round, drawn from the
  *  player's ACTUAL record. Returns the most damaging first; an empty-ish record still
  *  yields the generic "what do you really stand for" angle. */
@@ -4399,6 +4405,16 @@ export function materializeForced(state: GameState, rng: Rng, ev: ForcedEvent): 
             { label: 'Target the big membership heartlands', sublabel: 'efficient, where the votes are' },
             { label: 'Play it safe and protect your lead', sublabel: 'low risk, low reward' },
           ],
+          payload: pass,
+        };
+      }
+      if (beat === 'moment') {
+        const moment = momentOf(ev.payload);
+        return {
+          cardId: `forced_moment_${state.day}`, kind: 'leadershipEpisode',
+          title: moment.title,
+          body: moment.body.replace(/\{rival\}/g, characterName(state, contest.finalistId)),
+          choices: moment.choices.map(({ label, sublabel }) => ({ label, sublabel })),
           payload: pass,
         };
       }
@@ -6597,8 +6613,20 @@ export function resolveForcedChoice(
           setBank(rng.int(0, 3));
           text = 'You keep it tight and make no mistakes, protecting what you have. Safe — though a contest is rarely won by playing not to lose.';
         }
-        state.forcedQueue.unshift({ kind: 'leadershipEpisode', payload: payloadWith(contest, { beat: 'headToHead' }) });
+        state.forcedQueue.unshift({
+          kind: 'leadershipEpisode',
+          payload: payloadWith(contest, { beat: 'moment', moment: state.day % CONTEST_MOMENTS.length }),
+        });
         return { text, deltas };
+      }
+      if (beat === 'moment') {
+        contest.beatsDone = [...contest.beatsDone, 'moment'];
+        const choice = momentOf(card.payload).choices[choiceIndex];
+        const outcome = choice.bad && !rng.chance(choice.chance ?? 1) ? choice.bad : choice.good;
+        setBank(rng.int(outcome.members[0], outcome.members[1]));
+        if (outcome.stat) gain(outcome.stat[0], outcome.stat[1], STAT_LABELS[outcome.stat[0]] ?? outcome.stat[0]);
+        state.forcedQueue.unshift({ kind: 'leadershipEpisode', payload: payloadWith(contest, { beat: 'headToHead' }) });
+        return { text: outcome.text.replace(/\{rival\}/g, finalistName), deltas };
       }
       if (beat === 'headToHead') {
         contest.beatsDone = [...contest.beatsDone, 'headToHead'];
