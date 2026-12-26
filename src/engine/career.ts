@@ -54,7 +54,8 @@ import {
 import { applyPollingShock, gainStat } from './effects';
 import { clearCommitteeChair } from './committeeChair';
 import {
-  caucusContestBonus, leaderWing, newLeaderWarmth, resetWing, stampWing, wingEdge,
+  caucusContestBonus, leaderWing, newLeaderWarmth, resetWing, stampWing,
+  wingEdge, wingLean, wingOfId, withWing, WING_LABEL,
 } from './wings';
 import { titleCase } from './strings';
 import { Rng, clamp } from './rng';
@@ -3999,7 +4000,7 @@ export function materializeForced(state: GameState, rng: Rng, ev: ForcedEvent): 
     case 'leadershipStand': {
       const candidateIds = (ev.payload?.candidateIds as string[]) ?? [];
       const shape = (ev.payload?.shape as ContestState['shape']) ?? 'standard';
-      const names = candidateIds.map((id) => characterName(state, id));
+      const names = candidateIds.map((id) => withWing(state, id));
       const field = names.length >= 2
         ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} have already declared`
         : names.length === 1
@@ -4046,19 +4047,20 @@ export function materializeForced(state: GameState, rng: Rng, ev: ForcedEvent): 
       const ranked = Object.entries(tallies)
         .sort((a, b) => b[1] - a[1])
         .map(([id]) => ({ id, v: counts[id] ?? 0, name: id === 'player' ? 'You' : characterName(state, id) }));
-      const readout = ranked.map((r) => `${r.name} ${r.v}`).join(' · ');
+      const readout = ranked.map((r) => `${withWing(state, r.id, r.name)} ${r.v}`).join(' · ');
       const elimLine = justElim.length
         ? `${justElim.map((e) => `${e.name} falls, their backers swinging to ${e.swungTo}`).join('; ')}. `
         : '';
 
       if (finalRound) {
         const finalistName = characterName(state, ev.payload?.finalistId as string);
+        const finalistAndWing = withWing(state, ev.payload?.finalistId as string);
         const arc = contestArc(state);
         // a comeback final reads differently from a maiden one — the player carries
         // the scar tissue of a prior defeat into the hall
         const finalSetup = arc === 'comeback'
-          ? `${elimLine}You have been here before, and lost. Now it is you and ${finalistName} again — except this time the parliamentary party put you through, and the membership has the final word.`
-          : `${elimLine}It is down to you and ${finalistName}, and now the whole party membership decides — this is won in the country, not the tea room.`;
+          ? `${elimLine}You have been here before, and lost. Now it is you and ${finalistAndWing} — except this time the parliamentary party put you through, and the membership has the final word.`
+          : `${elimLine}It is down to you and ${finalistAndWing}, and now the whole party membership decides — this is won in the country, not the tea room.`;
         return {
           cardId: `forced_ballot_final_${state.day}`, kind: 'leadershipBallot',
           title: `Members' ballot — you vs ${finalistName}`,
@@ -4114,7 +4116,7 @@ export function materializeForced(state: GameState, rng: Rng, ev: ForcedEvent): 
       const backable = [...survivors]
         .sort((a, b) => (strengths[b] ?? 0) - (strengths[a] ?? 0))
         .slice(0, 8);
-      const names = backable.map((id) => characterName(state, id));
+      const names = backable.map((id) => withWing(state, id));
       const field = names.length > 1
         ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
         : names[0] ?? 'the survivors';
@@ -4143,7 +4145,11 @@ export function materializeForced(state: GameState, rng: Rng, ev: ForcedEvent): 
           const role = roleOf(id);
           const n = counts[id] ?? 0;
           const mps = `${n} MP${n === 1 ? '' : 's'}`;
-          return { label: `Back ${characterName(state, id)}`, sublabel: role ? `${role} · ${mps}` : mps };
+          const wing = wingOfId(state, id);
+          return {
+            label: `Back ${characterName(state, id)}`,
+            sublabel: [wing && WING_LABEL[wing], role, mps].filter(Boolean).join(' · '),
+          };
         }),
         payload: { ...ev.payload, candidateIds: backable, advance: rng.int(7, 12) },
       };
@@ -4166,7 +4172,7 @@ export function materializeForced(state: GameState, rng: Rng, ev: ForcedEvent): 
         };
       }
       if (beat === 'debate') {
-        const front = characterName(
+        const front = withWing(
           state,
           Object.entries(contest.mpTally).filter(([id]) => id !== 'player').sort((a, b) => b[1] - a[1])[0]?.[0] ?? ''
         );
@@ -4196,7 +4202,7 @@ export function materializeForced(state: GameState, rng: Rng, ev: ForcedEvent): 
         return {
           cardId: `forced_endorse_${state.day}`, kind: 'leadershipEpisode',
           title: 'The kingmaker\'s price',
-          body: `${fallenName} is out, and their bloc of MPs is the richest prize left in the contest. ${front} is already on the phone to them — but so can you be, if you are willing to promise ${fallenName} a seat at the very top table. What do you offer for their endorsement?`,
+          body: `${withWing(state, ev.payload?.fallenId as string | undefined, fallenName)} is out, and their bloc of MPs is the richest prize left in the contest. ${front} is already on the phone to them — but so can you be, if you are willing to promise ${fallenName} a seat at the very top table. What do you offer for their endorsement?`,
           choices: [
             { label: 'Promise them the Exchequer', sublabel: 'a great office — and a great debt' },
             { label: 'Promise them the Foreign Office', sublabel: 'a serious job, a serious pledge' },
@@ -4206,7 +4212,7 @@ export function materializeForced(state: GameState, rng: Rng, ev: ForcedEvent): 
         };
       }
       // ---- the members' campaign arc: hustings → head-to-head → final week ----
-      const finalistName = characterName(state, contest.finalistId ?? '');
+      const finalistName = withWing(state, contest.finalistId ?? '');
       if (beat === 'alsoRans') {
         // unique to a two-horse duel: the figures who never made the ballot line up
         // behind one of you, and their people are worth courting
@@ -4282,7 +4288,6 @@ export function materializeForced(state: GameState, rng: Rng, ev: ForcedEvent): 
       const mode = (ev.payload?.mode as string) ?? 'squeeze';
       const pass = { ...ev.payload, advance: rng.int(5, 10) };
       if (mode === 'squeeze') {
-        const challenger = characterName(state, ev.payload?.challengerId as string);
         const favour = (state.player.favours ?? [])[0];
         const choices = [
           { label: 'Move fast — lock up the nominations', sublabel: 'a coronation, but never truly tested' },
@@ -4297,7 +4302,7 @@ export function materializeForced(state: GameState, rng: Rng, ev: ForcedEvent): 
         return {
           cardId: `forced_nom_squeeze_${state.day}`, kind: 'leadershipNomination',
           title: 'The heir apparent',
-          body: `The party has all but handed it to you — the big names are falling in behind, and the whips are counting your nominations, not anyone else's. Only ${challenger} is still gathering signatures. You have a narrow window to close the whole thing down before it starts. Do you?`,
+          body: `The party has all but handed it to you — the big names are falling in behind, and the whips are counting your nominations, not anyone else's. Only ${withWing(state, ev.payload?.challengerId as string)} is still gathering signatures. You have a narrow window to close the whole thing down before it starts. Do you?`,
           choices,
           payload: { ...pass, ...(favour ? { favourKind: favour.kind } : {}) },
         };
@@ -4307,7 +4312,7 @@ export function materializeForced(state: GameState, rng: Rng, ev: ForcedEvent): 
       return {
         cardId: `forced_nom_scramble_${state.day}`, kind: 'leadershipNomination',
         title: 'Locked out?',
-        body: `${heir} has moved with ruthless speed: the Cabinet heavyweights, the whips and the money are already lined up, and the nominations are closing. You are short of the numbers to get onto the ballot at all. What do you do?`,
+        body: `${withWing(state, ev.payload?.heirId as string)} has moved with ruthless speed: the Cabinet heavyweights, the whips and the money are already lined up, and the nominations are closing. You are short of the numbers to get onto the ballot at all. What do you do?`,
         choices: [
           { label: 'Fight for the nominations you need', sublabel: 'an uphill battle onto the ballot' },
           { label: `Endorse ${heir} early — bank the goodwill`, sublabel: 'a friend in the new leader' },
@@ -6118,7 +6123,8 @@ export function resolveForcedChoice(
         delete tallies[id];
         const frontId = Object.entries(tallies).filter(([k]) => k !== 'player')
           .sort((a, b) => b[1] - a[1])[0]?.[0];
-        const pShare = clamp(0.18 + rng.next() * 0.34, 0.1, 0.55);
+        // their MPs lean a little to whichever of you shares the fallen one's wing
+        const pShare = clamp(0.18 + rng.next() * 0.34 + wingLean(state, id, 'player', frontId), 0.1, 0.55);
         tallies.player += pot * pShare;
         if (frontId) tallies[frontId] += pot * (1 - pShare);
         justEliminated.push({
@@ -6224,6 +6230,10 @@ export function resolveForcedChoice(
         // redistribute, and the displayed totals still sum to the party's seats
         delete strengths[weakest];
         delete backing[weakest];
+        // and lean a little to whoever is left from the fallen candidate's own wing
+        const wing = wingOfId(state, weakest);
+        const kin = wing ? remaining.filter((id) => wingOfId(state, id) === wing) : [];
+        if (kin.length < remaining.length) for (const id of kin) strengths[id] = (strengths[id] ?? 0) + 2;
       }
 
       if (remaining.length > 2) {

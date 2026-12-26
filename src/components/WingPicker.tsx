@@ -1,7 +1,5 @@
 import { Wing } from '../types/game';
-import { WINGS } from '../engine/wings';
-
-export const WING_LABEL: Record<Wing, string> = { left: 'Left', centre: 'Centre', right: 'Right' };
+import { WINGS, WING_LABEL } from '../engine/wings';
 
 export const WING_PHRASE: Record<Wing, string> = {
   left: 'On the party’s left', centre: 'In the party’s centre', right: 'On the party’s right',
