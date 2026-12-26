@@ -132,7 +132,8 @@ describe('the draft', () => {
     let wins = 0;
     let fought = 0;
     for (let seed = 1; seed <= 30; seed++) {
-      const g = game({ seed, profile: 70 });
+      // half of them stand for the party London tends to turn down
+      const g = game({ seed, profile: 70, partyId: seed % 2 === 0 ? 'lab' : 'con' });
       g.day = isoToDay('2020-09-01');
       const pollingDay = isoToDay('2021-05-06');
       g.player.mayorCandidacy = { mayoralty: 'london', pollingDay };

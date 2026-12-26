@@ -24,16 +24,16 @@ const PER_SEAT_NOISE = 0.015;
  *  unlosable governments become rarer without shifting the central outcome. */
 const CAMPAIGN_NOISE = 0.016;
 /** the right-populist slot — only one of these polls per era and they never co-occur.
- *  Their vote is spread thin (unlike the concentrated LD/Green vote), so under FPTP
- *  it should convert to seats a little WORSE than a mainstream party at the same
- *  share: a foothold is reachable, but a thin national vote must NOT sweep marginals
- *  everywhere (the old ×2.3 amplifier let 13% → ~290 seats). A real high-share surge
- *  can still break through. */
+ *  Their vote is spread thin and even across the map (`dressGbSeats`), so first past
+ *  the post punishes it on its own: plenty of second places and few seats up to the
+ *  high teens, then a steep climb once it starts to win them. */
 const POPULIST_PARTIES: PartyId[] = ['ukip', 'brexit', 'reform'];
 /** the populist swing-to-seat amplifier (applied to the portion of a positive swing
- *  above ~2pts). Set BELOW the mainstream ×1.6 so a spread populist vote converts a
- *  touch worse than a concentrated one. */
-const POPULIST_SWING_MULT = 1.4;
+ *  above ~2pts). Next to nothing: the seat map now carries the vote they really
+ *  cast, so the conversion no longer has to be made up here. A devolved chamber
+ *  keeps the value its own map was tuned with. */
+const POPULIST_SWING_MULT = 1.05;
+const DEVOLVED_POPULIST_SWING_MULT = 1.4;
 /** ceiling on a populist's amplified per-seat swing — a hard cap so even a large
  *  surge can't flip a whole block of marginals at once. Tuned against the seat sims. */
 const POPULIST_SWING_CAP = 0.52;
@@ -208,7 +208,8 @@ function computeSeat(
         const damp = isMajorIn(p, arena) ? 1 : MINOR_AMP_DAMP;
         if (POPULIST_PARTIES.includes(p)) {
           // a spread populist vote converts a little WORSE than mainstream, hard-capped
-          swing = Math.min(POPULIST_SWING_CAP, 0.02 + (swing - 0.02) * POPULIST_SWING_MULT * damp);
+          const mult = arena === 'uk' ? POPULIST_SWING_MULT : DEVOLVED_POPULIST_SWING_MULT;
+          swing = Math.min(POPULIST_SWING_CAP, 0.02 + (swing - 0.02) * mult * damp);
         } else {
           // convert a real swing to seats — big national leads earn a decisive
           // majority while a spread vote still converts reasonably (tuned vs sims)
