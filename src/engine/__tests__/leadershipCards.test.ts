@@ -86,7 +86,7 @@ describe('the leadership cards', () => {
     expect(mp.player.leaderPressure).toBeUndefined();
   });
 
-  it('leave no token unread, in any chamber they can fire in', () => {
+  it('leave no token unread', () => {
     const g = leader();
     openNpcContest(g, new Rng(1), 'con');
     for (const card of LEADERSHIP_LIFE_CARDS) {
@@ -96,6 +96,74 @@ describe('the leadership cards', () => {
         expect(text, card.id).not.toMatch(/[{}]|undefined|someone's/);
       }
     }
+  });
+});
+
+describe('who the leadership cards are for', () => {
+  it('a party with a handful of seats is not asked about fourteen of its MPs', () => {
+    const g = leader();
+    mood(g, 35);
+    g.seats = { ...g.seats, lab: 20 };
+    expect(open(g)).toEqual(['lt_honest_letter', 'lt_rule_yourself_out']);
+    g.seats = { ...g.seats, lab: 2 };
+    expect(open(g)).toEqual([]);
+  });
+
+  it('and its members do the voting, not its MPs', () => {
+    const g = leader();
+    g.seats = { ...g.seats, lab: 1 };
+    for (const payload of [{}, { broken: true }, { defeat: true, seatsGained: 0 }]) {
+      for (const choice of [0, 1, 2]) {
+        for (let seed = 0; seed < 6; seed++) {
+          const copy = structuredClone(g);
+          const rng = new Rng(seed);
+          const card = materializeForced(copy, rng, { kind: 'partyCoup', payload });
+          const out = resolveForcedChoice(copy, rng, card, choice);
+          const told = [card.body, ...card.choices.map((c) => c.label), out.text, copy.history[copy.history.length - 1].kind === 'event'
+            ? (copy.history[copy.history.length - 1] as { headline: string }).headline : ''].join(' ');
+          expect(told).not.toMatch(/\bMPs?\b|parliamentary party|drumming of desks/);
+        }
+      }
+    }
+  });
+
+  it('name the whip who has the job now, and nobody who has left', () => {
+    const g = leader();
+    mood(g, 35);
+    const known = g.relationships.find((r) => r.kind === 'chiefWhip')!;
+    const now = Object.values(g.characters).find((c) => c.active && c.partyId === 'lab' && c.id !== known.characterId && !c.officeId)
+      ?? Object.values(g.characters).find((c) => c.active && c.partyId === 'lab' && c.id !== known.characterId)!;
+    for (const c of Object.values(g.characters)) if (c.partyId === 'lab' && c.officeId === 'chiefWhip') c.officeId = null;
+    g.characters[known.characterId].active = false;
+    expect(open(g)).not.toContain('lt_whips_list');
+    now.officeId = 'chiefWhip';
+    expect(open(g)).toContain('lt_whips_list');
+    const drawn = makeDrawnCard(g, new Rng(1), LEADERSHIP_LIFE_CARDS.find((c) => c.id === 'lt_whips_list')!);
+    expect(drawn.body).toContain(now.name);
+    expect(drawn.speakerId).toBe(now.id);
+
+    g.characters[g.relationships.find((r) => r.kind === 'rival')!.characterId].active = false;
+    expect(open(g)).not.toContain('lt_rule_yourself_out');
+    expect(open(g)).not.toContain('lt_dinner');
+  });
+
+  it('never say that the coming winner is losing', () => {
+    const g = newTestGame({ seed: 5, era: '2019', partyId: 'lab' });
+    openNpcContest(g, new Rng(1), 'con');
+    const contest = g.pendingContests![0];
+    for (const id of contest.contenders) {
+      contest.winnerId = id;
+      const loser = resolveTokens(g, '{contestother}');
+      expect(loser).not.toBe(g.characters[id].name);
+      expect(loser).not.toBe(resolveTokens(g, '{contestfront}'));
+    }
+  });
+
+  it('leave the Speaker out of it', () => {
+    const g = newTestGame({ seed: 5, era: '2019', partyId: 'lab' });
+    openNpcContest(g, new Rng(1), 'con');
+    g.player.officeId = 'speaker';
+    expect(open(g)).toEqual([]);
   });
 });
 

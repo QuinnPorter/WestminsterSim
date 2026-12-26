@@ -18,7 +18,7 @@ export const LEADERSHIP_LIFE_CARDS: DecisionCard[] = [
     body: 'Fourteen of your {members} had dinner in a private room last night. It was, they say, a birthday. Nobody can agree whose. {rival} paid the bill, and the bill has reached your office before the people who ate it.',
     tags: ['party', 'serious'],
     weight: 34, cooldownDays: 700,
-    requires: { arena: [...CHAMBERS], minTier: 5, letters: 'murmurs' },
+    requires: { arena: [...CHAMBERS], minTier: 5, letters: 'murmurs', minSeats: 30, cast: ['rival'] },
     choices: [
       {
         label: 'Ring all fourteen and wish them many happy returns',
@@ -46,7 +46,7 @@ export const LEADERSHIP_LIFE_CARDS: DecisionCard[] = [
     body: 'One of your steadier {members} closes the door and tells you, to your face, that they have written one of the letters. They thought you should hear it from them. They are not enjoying this at all.',
     tags: ['party', 'serious'],
     weight: 34, cooldownDays: 900,
-    requires: { arena: [...CHAMBERS], minTier: 5, letters: 'murmurs' },
+    requires: { arena: [...CHAMBERS], minTier: 5, letters: 'murmurs', minSeats: 10 },
     choices: [
       {
         label: 'Ask what would make them take it back',
@@ -75,7 +75,7 @@ export const LEADERSHIP_LIFE_CARDS: DecisionCard[] = [
     speaker: 'chiefWhip',
     tags: ['party', 'crisis', 'serious'],
     weight: 46, cooldownDays: 700,
-    requires: { arena: [...CHAMBERS], minTier: 5, letters: 'plot' },
+    requires: { arena: [...CHAMBERS], minTier: 5, letters: 'plot', minSeats: 30, cast: ['chiefWhip'] },
     choices: [
       {
         label: 'See them one at a time, with the kettle on',
@@ -104,7 +104,7 @@ export const LEADERSHIP_LIFE_CARDS: DecisionCard[] = [
     speaker: 'rival',
     tags: ['media', 'party'],
     weight: 46, cooldownDays: 700,
-    requires: { arena: [...CHAMBERS], minTier: 5, letters: 'plot' },
+    requires: { arena: [...CHAMBERS], minTier: 5, letters: 'plot', minSeats: 10, cast: ['rival'] },
     choices: [
       {
         label: 'Offer them something big enough to keep them busy',
@@ -134,7 +134,7 @@ export const LEADERSHIP_LIFE_CARDS: DecisionCard[] = [
     body: 'The vote was secret, which has not stopped anyone. Your office has worked out who voted against you, to within about six, and there is a spreadsheet. {whip} would like to know what it is for.',
     tags: ['party', 'serious'],
     weight: 60, cooldownDays: 900,
-    requires: { arena: [...CHAMBERS], minTier: 5, letters: 'wounded' },
+    requires: { arena: [...CHAMBERS], minTier: 5, letters: 'wounded', minSeats: 30, cast: ['chiefWhip'] },
     choices: [
       {
         label: 'Delete it, and tell everyone you have',
@@ -163,7 +163,7 @@ export const LEADERSHIP_LIFE_CARDS: DecisionCard[] = [
     speaker: 'ally',
     tags: ['party', 'policy', 'serious'],
     weight: 60, cooldownDays: 900,
-    requires: { arena: [...CHAMBERS], minTier: 5, letters: 'wounded' },
+    requires: { arena: [...CHAMBERS], minTier: 5, letters: 'wounded', minSeats: 10, cast: ['ally'] },
     choices: [
       {
         label: 'Drop it, and call it listening',
@@ -191,7 +191,7 @@ export const LEADERSHIP_LIFE_CARDS: DecisionCard[] = [
     body: 'Your team have booked a factory. There will be a backdrop, a slogan and forty people in hard hats, and you will stand in front of them and be renewed. "It draws a line," says your head of communications, who has drawn four already this year.',
     tags: ['media', 'party'],
     weight: 60, cooldownDays: 900,
-    requires: { arena: [...CHAMBERS], minTier: 5, letters: 'wounded' },
+    requires: { arena: [...CHAMBERS], minTier: 5, letters: 'wounded', minSeats: 10 },
     choices: [
       {
         label: 'Do it properly, with something new to say',

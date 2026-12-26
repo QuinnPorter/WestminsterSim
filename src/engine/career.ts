@@ -54,7 +54,7 @@ import {
 import { STAT_LABELS, applyPollingShock, gainStat } from './effects';
 import { CONTEST_MOMENTS, ContestMoment } from '../content/contestMoments';
 import {
-  CLEAR_WIN, clearTheAir, confidenceShare, easeDiscontent, isWounded, surviveVote, usesLetters,
+  CLEAR_WIN, clearTheAir, confidenceShare, easeDiscontent, isWounded, surviveVote, usesLetters, votedOnByMps,
 } from './letters';
 import { nominationBroker, nominationPush, nominationsGathered, nominationsNeeded } from './nominations';
 import { clearCommitteeChair } from './committeeChair';
@@ -2441,9 +2441,22 @@ function partyVoteKind(state: GameState): 'pmPressure' | 'partyCoup' {
   return playerIsPM(state) ? 'pmPressure' : 'partyCoup';
 }
 
+/** a party with a handful of seats, or one, is run by its members, and they do the voting */
+function smallPartyVoteBody(state: GameState, ev: ForcedEvent): string {
+  if (ev.payload?.defeat === true) {
+    return 'You said you would fight on, and they have taken you at your word. A special conference has been called, in a hall with a tea urn. The members will vote, in secret, on whether the leader who lost the election should lead them into another.';
+  }
+  if (ev.payload?.broken === true) {
+    return 'You named a day and then stayed past it. A special conference has been called, and nobody asked you to help arrange it. The members will vote on whether to keep a leader whose word they have just priced.';
+  }
+  return isWounded(state)
+    ? 'They came for you once and you only just held on, and you have been bleeding quietly ever since. Enough local branches have written in again. The members will vote, in secret, on whether you go on.'
+    : 'The party chair asks for ten minutes and needs two. Enough local branches have written in to call a special conference. The members will vote, in secret, on whether you go on.';
+}
+
 function partyVoteCard(state: GameState, rng: Rng, ev: ForcedEvent): DrawnCard {
   const { members, headOffice } = chamberOf(state.arena);
-  const body = ev.payload?.defeat === true
+  const body = !votedOnByMps(state) ? smallPartyVoteBody(state, ev) : ev.payload?.defeat === true
     ? `You said you would fight on, and they have taken you at your word. The letters went in before the bunting came down. Tonight your own ${members} vote, in secret, on whether the leader who lost the election should lead them into another.`
     : ev.payload?.broken === true
       ? `You named a day and then stayed past it. Nobody is hiding now: the letters are signed, dated and handed over in daylight. Tonight your own ${members} vote on whether to keep a leader whose word they have just priced.`
@@ -2457,7 +2470,7 @@ function partyVoteCard(state: GameState, rng: Rng, ev: ForcedEvent): DrawnCard {
     body,
     choices: [
       { label: 'Face the room and dare them', sublabel: 'could carry it, could sink it' },
-      { label: 'Offer jobs to the waverers', sublabel: 'steady, and noticed' },
+      { label: votedOnByMps(state) ? 'Offer jobs to the waverers' : 'Ring round the waverers', sublabel: 'steady, and noticed' },
       { label: 'Concede a policy review', sublabel: 'the safest votes to find, at some cost to your word' },
     ],
     payload: { ...ev.payload, advance: rng.int(7, 14) },
@@ -2470,16 +2483,20 @@ function resolvePartyVote(
 ): { text: string; deltas: StatDelta[] } {
   const party = state.player.partyId;
   const wasPm = playerIsPM(state);
-  const { members, head } = chamberOf(state.arena);
+  const counted = votedOnByMps(state);
+  const { head } = chamberOf(state.arena);
+  const members = counted ? chamberOf(state.arena).members : 'members';
   let campaign: number, line: string;
   if (choiceIndex === 0) {
     campaign = rng.chance(0.5) ? 8 : -6;
     line = campaign > 0
-      ? 'You walk in without notes, take every question, and leave to a drumming of desks that sounds almost sincere.'
+      ? `You walk in without notes, take every question, and leave to ${counted ? 'a drumming of desks' : 'applause'} that sounds almost sincere.`
       : 'You walk in without notes and dare them to do it to your face. It goes down as you might expect with people who prefer to do it behind your back.';
   } else if (choiceIndex === 1) {
     campaign = 3;
-    line = 'You spend the afternoon on the telephone, finding out what each of them has always wanted to be a minister for.';
+    line = counted
+      ? 'You spend the afternoon on the telephone, finding out what each of them has always wanted to be a minister for.'
+      : 'You spend a week on the telephone to branch secretaries, finding out how long each of them has been waiting for you to ring.';
   } else {
     campaign = 5;
     line = 'You promise a review of the thing they hate, chaired by somebody they like. It is not surrender. It is on the way there.';
@@ -2496,7 +2513,6 @@ function resolvePartyVote(
   const voters = state.seats[party] ?? 0;
   const forYou = Math.round((voters * share) / 100);
   const against = voters - forYou;
-  const counted = voters >= 10;
   const survived = counted ? forYou > against : share >= 50;
   const partyName = PARTIES[party].shortName;
 
@@ -4118,7 +4134,7 @@ export function materializeForced(state: GameState, rng: Rng, ev: ForcedEvent): 
             { label: 'Resign with dignity' },
             {
               label: 'Fight on as leader',
-              ...(usesLetters(state) ? { sublabel: `your ${chamberOf(state.arena).members} will want a vote on it` } : {}),
+              ...(usesLetters(state) ? { sublabel: `your ${votedOnByMps(state) ? chamberOf(state.arena).members : 'members'} will want a vote on it` } : {}),
             },
           ],
           payload: { ...ev.payload, reason, advance: rng.int(7, 14) },
@@ -6876,7 +6892,9 @@ export function resolveForcedChoice(
           gain('partyStanding', -3, 'Standing');
           startBacking(state, rng, party, candidateIds);
           return {
-            text: 'You issue a short statement about unity and the good of the party. Nobody believes it, but nobody has to see the number either. The contest goes on without you, and both sides would like your support.',
+            text: `You issue a short statement about unity and the good of the party. Nobody believes it, but nobody has to see the number either. ${candidateIds.length > 1
+              ? 'The contest goes on without you, and everyone still in it would like your support.'
+              : 'That leaves one name on the ballot, and by teatime it is the name of the leader.'}`,
             deltas,
           };
         }
@@ -6918,7 +6936,9 @@ export function resolveForcedChoice(
         gain('profile', -2, 'Profile');
         startBacking(state, rng, party, candidateIds);
         return {
-          text: `${line} It brings in ${gained} more, and it is not enough. Nominations close with ${have} ${members} on your list and ${need} needed. The chairman reads out the names of those who will go forward, and yours is not among them.`,
+          text: `${line} It brings in ${gained} more, and it is not enough. Nominations close with ${have} ${members} on your list and ${need} needed. ${candidateIds.length > 1
+            ? 'The chair reads out the names of those who will go forward, and yours is not among them.'
+            : 'The chair reads out the only name to go forward, which makes it the name of the new leader.'}`,
           deltas,
         };
       }

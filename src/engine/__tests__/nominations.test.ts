@@ -105,3 +105,25 @@ describe('leadership nominations', () => {
     expect(again.payload!.have as number).toBeGreaterThan(1);
   });
 });
+
+describe('withdrawing from the race', () => {
+  it('against one rival hands them the job, and says so', () => {
+    for (const count of [1, 3]) {
+      const g = newTestGame({ seed: 3, era: '2019', partyId: 'con' });
+      const ids = field(g).slice(0, count);
+      const rng = new Rng(2);
+      const card = materializeForced(g, rng, {
+        kind: 'leadershipNomination',
+        payload: { mode: 'short', candidateIds: ids, shape: 'standard', have: 5, need: 50, support: 30 },
+      });
+      const out = resolveForcedChoice(g, rng, card, card.choices.length - 1);
+      if (count === 1) {
+        expect(out.text).toContain('one name on the ballot');
+        expect(g.characters[ids[0]].officeId).toBe('leader');
+      } else {
+        expect(out.text).toContain('goes on without you');
+        expect(g.forcedQueue[0].kind).toBe('leadershipBacking');
+      }
+    }
+  });
+});

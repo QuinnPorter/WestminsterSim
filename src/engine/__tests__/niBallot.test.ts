@@ -225,7 +225,8 @@ describe('Northern Ireland at Westminster: a career', () => {
         expect(g.player.officeId, `office at turn ${turn}`).toMatch(allowed);
         expect(OFFICES[g.player.officeId].tier).toBeLessThanOrEqual(5);
       }
-      expect(g.government.governingParty).not.toBe('alliance');
+      // at home it can lead the Executive; at Westminster it never governs
+      if (g.arena === 'uk') expect(g.government.governingParty).not.toBe('alliance');
     }
     expect(shown).toBeGreaterThan(50);
   });

@@ -33,6 +33,13 @@ const ELECTION_TRUCE_DAYS = 60;
 /** the poll share a Prime Minister is expected to hold, on Westminster's scale */
 const PM_POLLS = 34;
 
+/** below this many seats there is no parliamentary party to speak of, and it is the
+ *  wider party that grumbles about its leader and votes on them */
+const SMALL_PARTY = 10;
+export function votedOnByMps(state: GameState): boolean {
+  return (state.seats[state.player.partyId] ?? 0) >= SMALL_PARTY;
+}
+
 export function usesLetters(state: GameState): boolean {
   return !chamberOf(state.arena).jointExecutive;
 }
@@ -133,7 +140,8 @@ export function stepDiscontent(state: GameState, benchPressure: number): boolean
 
 function hint(state: GameState, stage: number): string {
   const party = PARTIES[state.player.partyId].shortName;
-  const { members } = chamberOf(state.arena);
+  const byMps = votedOnByMps(state);
+  const members = byMps ? chamberOf(state.arena).members : 'activists';
   const lines = stage >= 2
     ? [
         `Allies of ${state.player.name} insist the numbers for a challenge are not there`,
@@ -143,7 +151,7 @@ function hint(state: GameState, stage: number): string {
     : [
         `Some ${party} ${members} are grumbling about ${state.player.name}'s leadership`,
         `A former ${party} frontbencher says ${state.player.name} "needs to show us the plan"`,
-        `${party} whips play down talk of unrest over ${state.player.name}`,
+        `${party} ${byMps ? 'whips' : 'officials'} play down talk of unrest over ${state.player.name}`,
       ];
   return lines[Math.floor(state.day / 7) % lines.length];
 }

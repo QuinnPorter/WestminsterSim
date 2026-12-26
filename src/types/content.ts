@@ -65,7 +65,12 @@ export interface Requirement {
    *  → from the first grumbling on, 'plot' → once it is organised, 'wounded' → in the
    *  year after only just surviving a vote */
   letters?: 'murmurs' | 'plot' | 'wounded';
-  /** true → only while another big party is choosing a leader */
+  /** the fewest seats the player's party can hold for the card to make sense: one that
+   *  counts heads needs heads to count */
+  minSeats?: number;
+  /** people the card is about, who must still be in the player's party and in politics */
+  cast?: RelationshipKind[];
+  /** true → only while another big party is choosing a leader (never put to a Speaker) */
   contestElsewhere?: boolean;
 }
 
