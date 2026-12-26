@@ -3025,8 +3025,21 @@ export function resolvePendingContests(state: GameState, rng: Rng): void {
   state.pendingContests = remaining;
 }
 
+const CONTEST_EVENTS: ForcedEvent['kind'][] = [
+  'leadershipStand', 'leadershipNomination', 'leadershipEpisode', 'leadershipBallot', 'leadershipBacking',
+];
+
+/** The player has the job: call off any other contest for it, whether running in the
+ *  background or still waiting in the queue, or it would crown a second leader. */
+function endRivalContests(state: GameState): void {
+  const party = state.player.partyId;
+  state.pendingContests = (state.pendingContests ?? []).filter((c) => c.party !== party);
+  state.forcedQueue = state.forcedQueue.filter((e) => !CONTEST_EVENTS.includes(e.kind));
+}
+
 export function makePlayerLeader(state: GameState, rng: Rng, opts: { softMandate?: boolean } = {}): void {
   const party = state.player.partyId;
+  endRivalContests(state);
   // the player won: keep the debts they made (honoured/broken at the reshuffle), and
   // discard any pledges owed TO them (they are the leader now — those are moot)
   settlePledges(state, 'player');
@@ -3222,7 +3235,7 @@ export function applyElectionAftermath(
   let newGov = result.governingParty;
   // snapshot the outgoing seat counts before they're overwritten — used to scale
   // NPC leader resignations by how much each party gained or lost
-  const prevSeats = { ...state.seats };
+  const prevSeats = { ...seatsBefore };
   // was the player's party on a frontbench track going into the election
   const wasOnTrack = onFrontbenchTrack(state);
   // did the player go into the count as a party leader with no seat (the
@@ -3952,7 +3965,9 @@ function settleNpcLeaderships(
   result: ElectionResult,
   prevSeats: Partial<Record<PartyId, number>>
 ): void {
+  // the player first: a party they lead may have just dropped out of both front rows
   const leaderOf = (party: PartyId): string =>
+    party === state.player.partyId && playerIsLeader(state) ? 'player' :
     party === state.government.governingParty ? state.government.pmId :
     party === state.government.oppositionParty ? state.government.loId : '';
 
@@ -5575,6 +5590,7 @@ export function resolveForcedChoice(
         };
       }
       jumpToArena(state, rng, target, party, { asDraftedLeader: true });
+      endRivalContests(state);
       installPlayerAsLeader(state, rng);
       // arriving to lead the party that is keeping the Executive down: the question follows
       if (blockingParty(state) === party) {
