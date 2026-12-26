@@ -28,6 +28,9 @@ describe('wave 9 — standing for leader resigns the current office', () => {
     const game = makeGame(); // 2019: con governs, player is con
     game.player.hasSeat = true;
     game.player.officeId = 'sos_health'; // tier-4 cabinet post
+    // enough of a following to find the nominations a candidate needs
+    game.player.stats.partyStanding = 80;
+    game.player.stats.profile = 70;
     // base support reflects the tier-4 office and must be computed BEFORE the strip
     const expectedSupport = Math.round(leadershipBaseSupport(game));
     const rng = new Rng(5);

@@ -176,11 +176,11 @@ const PINNED_FIRST_COUNT: Record<string, string> = {
 
 /** the twelve-year career. Re-baselined: see the file comment. */
 const PINNED_CAREER: Record<string, string> = {
-  '2010/11': 'eb8ddc5f', '2010/23': 'f2955b67', '2010/37': 'd35a7823',
-  '2015/11': 'c050eeee', '2015/23': '24caf5cb', '2015/37': '1dfcfdd9',
-  '2017/11': 'cc7a4760', '2017/23': 'ab079cfb', '2017/37': 'a5ea489c',
+  '2010/11': 'eb8ddc5f', '2010/23': '1d73f38a', '2010/37': 'd35a7823',
+  '2015/11': '96920e96', '2015/23': 'fd91c03e', '2015/37': '6004ee4a',
+  '2017/11': '23b5d621', '2017/23': 'ab079cfb', '2017/37': 'a5ea489c',
   '2019/11': '67509898', '2019/23': '3eddf458', '2019/37': '10965099',
-  '2024/11': 'cf1cf1a9', '2024/23': 'b181b0a7', '2024/37': '4aac31e2',
+  '2024/11': 'cf1cf1a9', '2024/23': '96c562d5', '2024/37': '4aac31e2',
 };
 
 describe('the Commons random stream is pinned', () => {

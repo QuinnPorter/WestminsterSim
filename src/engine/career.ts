@@ -52,6 +52,7 @@ import {
   relationshipValue, replaceLeader,
 } from './relationships';
 import { applyPollingShock, gainStat } from './effects';
+import { nominationBroker, nominationPush, nominationsGathered, nominationsNeeded } from './nominations';
 import { clearCommitteeChair } from './committeeChair';
 import {
   caucusContestBonus, leaderWing, newLeaderWarmth, resetWing, stampWing,
@@ -2421,6 +2422,30 @@ function settlePledges(state: GameState, winnerId: string): void {
   );
 }
 
+/** the last pushes still open to a candidate short of names: one favour, one promise */
+function nominationPlays(state: GameState, payload: Record<string, unknown> | undefined) {
+  return {
+    favour: payload?.usedFavour === true ? undefined : (state.player.favours ?? [])[0],
+    broker: payload?.promised === true
+      ? null : nominationBroker(state, (payload?.candidateIds as string[]) ?? []),
+  };
+}
+
+/** the player is on the ballot: they give up their job to run, win or lose, and
+ *  the campaign opens. `support` is their base BEFORE they resigned. */
+function launchCandidacy(
+  state: GameState, rng: Rng, candidateIds: string[], shape: ContestState['shape'], support: number
+): void {
+  if (state.player.officeId && !playerIsLeader(state)) {
+    stripOffice(state, rng, 'resigned');
+    state.history.push({
+      kind: 'event', date: state.day,
+      headline: `${state.player.name} resigns from the front bench to stand for the leadership`,
+    });
+  }
+  beginPlayerContest(state, rng, state.player.partyId, candidateIds, shape, { baseTally: support });
+}
+
 /** seed a player-standing contest and open it with the launch episode. Shared by the
  *  ordinary "stand for leader" path and the nomination-stage paths (a two-horse race
  *  that emerges from a squeeze, or a scramble the player wins). The caller handles the
@@ -2428,11 +2453,11 @@ function settlePledges(state: GameState, winnerId: string): void {
 function beginPlayerContest(
   state: GameState, rng: Rng, party: PartyId, candidateIds: string[],
   shape: ContestState['shape'],
-  opts: { legitimacy?: boolean; tallyBonus?: number; baseTally?: number } = {}
+  opts: { legitimacy?: boolean; baseTally?: number } = {}
 ): void {
   // the base MP support MUST reflect the office the player held when they declared —
   // callers compute it BEFORE resigning to stand, and pass it in
-  const playerTally = (opts.baseTally ?? Math.round(leadershipBaseSupport(state))) + (opts.tallyBonus ?? 0);
+  const playerTally = opts.baseTally ?? Math.round(leadershipBaseSupport(state));
   const tallies: Record<string, number> = { player: playerTally };
   for (const id of candidateIds) {
     if (state.characters[id]) tallies[id] = Math.round(rivalTallyFrom(rivalStrengthOf(state.characters[id], rng)));
@@ -4307,6 +4332,32 @@ export function materializeForced(state: GameState, rng: Rng, ev: ForcedEvent): 
           payload: { ...pass, ...(favour ? { favourKind: favour.kind } : {}) },
         };
       }
+      if (mode === 'short') {
+        const have = ev.payload?.have as number, need = ev.payload?.need as number;
+        const members = chamberOf(state.arena).members;
+        const { favour, broker } = nominationPlays(state, ev.payload);
+        const choices: { label: string; sublabel?: string }[] = [];
+        if (favour) {
+          choices.push({
+            label: `Call in ${characterName(state, favour.characterId)}'s favour`,
+            sublabel: 'a banked debt, spent on signatures',
+          });
+        }
+        if (broker) {
+          choices.push({
+            label: `Promise ${characterName(state, broker.id)} a job`,
+            sublabel: `${officeTitle(broker.officeId, playerInGovernment(state))}, if you win, for their friends' names now`,
+          });
+        }
+        choices.push({ label: 'Withdraw before you are counted out', sublabel: 'a small embarrassment, not a large one' });
+        return {
+          cardId: `forced_nom_short_${have}_${state.day}`, kind: 'leadershipNomination',
+          title: 'Short of names',
+          body: `The rules ask for the names of ${need} ${members} before you can go on the ballot. You have ${have}. Nominations close on Friday, and everyone who has not signed has started walking the long way round the building.`,
+          choices,
+          payload: { ...pass, plays: [...(favour ? ['favour'] : []), ...(broker ? ['promise'] : [])] },
+        };
+      }
       // scramble — an NPC heir is locking it up; the player fights for a place
       const heir = characterName(state, ev.payload?.heirId as string);
       return {
@@ -5807,7 +5858,7 @@ export function resolveForcedChoice(
       if (choiceIndex !== sitOutIndex) {
         // the player's MP support reflects the office they hold (tier, Deputy-PM),
         // captured BEFORE resigning to stand
-        const baseTally = Math.round(leadershipBaseSupport(state));
+        let baseTally = Math.round(leadershipBaseSupport(state));
         // cashing in a favour from a senior friend gives a real launch boost
         const usingFavour = choiceIndex === 1 && !!card.payload?.favourKind;
         let favourName = '';
@@ -5823,24 +5874,28 @@ export function resolveForcedChoice(
             favours.splice(fi, 1);
           }
           push('Support', 12);
+          baseTally += 12;
         }
-        // a frontbencher resigns their post to mount a challenge — win or lose,
-        // they are no longer in the cabinet/shadow cabinet during the contest
-        if (state.player.officeId && !playerIsLeader(state)) {
-          stripOffice(state, rng, 'resigned');
-          state.history.push({
-            kind: 'event', date: state.day,
-            headline: `${state.player.name} resigns from the front bench to stand for the leadership`,
+        // first the names: short of them, and there is a last push to make (or not)
+        const need = nominationsNeeded(state);
+        const have = need > 0 ? nominationsGathered(state, rng, baseTally) : 0;
+        if (have < need) {
+          state.forcedQueue.unshift({
+            kind: 'leadershipNomination',
+            payload: {
+              mode: 'short', candidateIds, shape, have, need, support: baseTally,
+              usedFavour: usingFavour, promised: false,
+            },
           });
+          return {
+            text: `${usingFavour && favourName ? `${favourName} makes the calls they promised. ` : ''}You let it be known that you mean to run, and the whips' runners go out for signatures. By nightfall the smiles are warm, the excuses are inventive, and the list is shorter than it ought to be.`,
+            deltas,
+          };
         }
         // the launch bump lands before the bank is struck, so a strong declaration
         // is worth a little grassroots appeal from the off
         gain('profile', 6, 'Profile');
-        // seed the contest (player + rivals on a shared MP-support scale) and open the
-        // launch episode; the favour boost, if cashed, adds to the player's opening tally
-        beginPlayerContest(state, rng, state.player.partyId, candidateIds, shape, {
-          tallyBonus: usingFavour ? 12 : 0, baseTally,
-        });
+        launchCandidacy(state, rng, candidateIds, shape, baseTally);
         const arc = contestArc(state);
         const launchText = usingFavour && favourName
           ? `${favourName} makes the calls they promised, and a bloc of waverers swings behind you before you have even declared. You launch from a position of strength.`
@@ -6632,6 +6687,63 @@ export function resolveForcedChoice(
         beginPlayerContest(state, rng, party, [challengerId], 'twoHorse', { baseTally });
         return {
           text: `The squeeze fails. ${challenger} scrapes the nominations together at the eleventh hour and forces a contest — and now the party mutters that you tried to deny them a say. You will have to win it after all.`,
+          deltas,
+        };
+      }
+
+      if (mode === 'short') {
+        const candidateIds = ((card.payload?.candidateIds as string[]) ?? []).filter((id) => state.characters[id]?.active);
+        const need = card.payload?.need as number;
+        const play = ((card.payload?.plays as string[]) ?? [])[choiceIndex];
+        const members = chamberOf(state.arena).members;
+        const { favour, broker } = nominationPlays(state, card.payload);
+        if (!play || (play === 'favour' && !favour) || (play === 'promise' && !broker)) {
+          gain('partyStanding', -3, 'Standing');
+          startBacking(state, rng, party, candidateIds);
+          return {
+            text: 'You issue a short statement about unity and the good of the party. Nobody believes it, but nobody has to see the number either. The contest goes on without you, and both sides would like your support.',
+            deltas,
+          };
+        }
+        const gained = nominationPush(state, rng, play as 'favour' | 'promise');
+        let line: string;
+        if (play === 'favour') {
+          const favours = state.player.favours!;
+          favours.splice(favours.indexOf(favour!), 1);
+          line = `${characterName(state, favour!.characterId)} remembers what they owe you and spends an evening on the telephone.`;
+        } else {
+          addPledge(state, broker!.id, broker!.officeId, 'nomination', 'made');
+          gain('integrity', -2, 'Integrity');
+          line = `${characterName(state, broker!.id)} hears you out, names the job before you can, and goes to find their friends.`;
+        }
+        const have = (card.payload?.have as number) + gained;
+        const next = {
+          ...card.payload, have,
+          usedFavour: card.payload?.usedFavour === true || play === 'favour',
+          promised: card.payload?.promised === true || play === 'promise',
+        };
+        if (have >= need) {
+          gain('profile', 6, 'Profile');
+          launchCandidacy(
+            state, rng, candidateIds, (card.payload?.shape as ContestState['shape']) ?? 'standard',
+            card.payload?.support as number
+          );
+          return {
+            text: `${line} It brings in ${gained} more, and that is enough: ${have} names, ${need} needed, and the papers go in with an hour to spare. You are on the ballot.`,
+            deltas,
+          };
+        }
+        const left = nominationPlays(state, next);
+        if (left.favour || left.broker) {
+          state.forcedQueue.unshift({ kind: 'leadershipNomination', payload: next });
+          return { text: `${line} It brings in ${gained} more. You now have ${have}, and you still need ${need}.`, deltas };
+        }
+        // counted out: no ballot, no defeat on the record, but everyone saw
+        gain('partyStanding', -8, 'Standing');
+        gain('profile', -2, 'Profile');
+        startBacking(state, rng, party, candidateIds);
+        return {
+          text: `${line} It brings in ${gained} more, and it is not enough. Nominations close with ${have} ${members} on your list and ${need} needed. The chairman reads out the names of those who will go forward, and yours is not among them.`,
           deltas,
         };
       }
