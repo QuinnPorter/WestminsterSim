@@ -343,40 +343,6 @@ function buildListResult(
   };
 }
 
-/** Convert the internal national shares into a realistic DISPLAY table. Regional
- *  parties (SNP / Plaid) are polled at their region's strength, which over-reads as a
- *  GB-wide figure (SNP showing ~23%). Scale a strict regional party down by its
- *  region's share of seats so the published table is sane and the GB parties aren't
- *  artificially compressed. DISPLAY ONLY — the seat model keeps using the unscaled
- *  `national`, so seat counts are unchanged. In a devolved chamber every party's
- *  coverage is 1, so this is a plain renormalisation there. */
-function displayVoteShares(
-  state: GameState,
-  national: Partial<Record<PartyId, number>>
-): Partial<Record<PartyId, number>> {
-  const regionSeats: Record<string, number> = {};
-  let totalSeats = 0;
-  for (const seat of state.seatMap) {
-    regionSeats[seat.region] = (regionSeats[seat.region] ?? 0) + 1;
-    totalSeats++;
-  }
-  const out: Partial<Record<PartyId, number>> = {};
-  for (const [pk, v] of Object.entries(national)) {
-    const p = pk as PartyId;
-    const regions = PARTIES[p]?.contestsRegions;
-    const coverage = regions
-      ? regions.reduce((n, r) => n + (regionSeats[r] ?? 0), 0) / (totalSeats || 1)
-      : 1;
-    // a strict regional party (contests well under half the seats) reads at region
-    // strength → rescale to a national figure; GB-wide parties are left untouched
-    out[p] = coverage < 0.5 ? (v ?? 0) * coverage : (v ?? 0);
-  }
-  let total = 0;
-  for (const v of Object.values(out)) total += v ?? 0;
-  if (total > 0) for (const k of Object.keys(out)) out[k as PartyId] = (out[k as PartyId] ?? 0) / total;
-  return out;
-}
-
 export interface RunElectionOutput {
   result: ElectionResult;
   playerWonSeat: boolean;
@@ -596,7 +562,7 @@ export function runElection(state: GameState, rng: Rng): RunElectionOutput {
     arena,
     seats,
     ...(system.kind === 'fptp' ? {} : { listSeats }),
-    voteShares: displayVoteShares(state, national),
+    voteShares: { ...national },
     ...(niShares ? { regionalShares: { ni: niShares } } : {}),
     playerResult,
     outcome,

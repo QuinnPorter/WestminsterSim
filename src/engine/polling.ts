@@ -1,6 +1,6 @@
-import { Era, GameDay, GameState, PartyId, PollSnapshot, RegionalBallot } from '../types/game';
+import { Era, GameDay, GameState, PartyId, PollSnapshot, RegionalBallot, SyntheticSeat } from '../types/game';
 import { PARLIAMENTS } from '../data/parliaments';
-import { isMajorIn, polledPartiesForArena } from '../data/parties';
+import { PARTIES, isMajorIn, polledPartiesForArena } from '../data/parties';
 import { chamberOf } from '../data/chambers';
 import { NI_POLLED, NI_WESTMINSTER } from '../data/niWestminster';
 import { normalisedShares } from '../generation/constituency';
@@ -82,6 +82,24 @@ export function lastElectionShares(state: GameState): Partial<Record<PartyId, nu
     .sort((a, b) => b.date - a.date);
   if (results.length > 0) return results[0].voteShares;
   return arenaBaseline(state);
+}
+
+/** Undo the shrinking older versions applied to a stored Westminster result.
+ *  They multiplied a regional party's NATIONAL share by its nation's slice of
+ *  the House a second time and renormalised, so the SNP's 4.7% was filed as
+ *  0.4%, and polling then sank toward that figure until the party vanished.
+ *  Dividing the slice back out and renormalising recovers the shares exactly. */
+export function restoreRegionalShares(
+  voteShares: Partial<Record<PartyId, number>>, seatMap: SyntheticSeat[]
+): Partial<Record<PartyId, number>> {
+  const parties = Object.keys(voteShares) as PartyId[];
+  const restored: Partial<Record<PartyId, number>> = {};
+  for (const p of parties) {
+    const regions = PARTIES[p]?.contestsRegions ?? [];
+    const slice = seatMap.filter((s) => regions.includes(s.region)).length / Math.max(1, seatMap.length);
+    restored[p] = (voteShares[p] ?? 0) / (slice > 0 && slice < 0.5 ? slice : 1);
+  }
+  return normalisedShares(restored, parties);
 }
 
 /** the live chamber's structural baseline — the shares its swing is measured

@@ -18,19 +18,23 @@ import { Rng } from '../rng';
  * random number on a Commons tick re-rolls thousands of career-years and can
  * trip those thresholds for reasons that have nothing to do with balance.
  *
- * Two pins never move:
+ * Two pins move only when the seat model itself is redesigned:
  *   - creation: the generated GB seat map and the PRNG state after `createNewGame`;
  *   - the first count: the GB seats, the GB vote and the PRNG state after the
  *     first general election is run straight from a fresh game. Northern Ireland
  *     is the last region in every matrix, so the state after the count asserts
  *     the exact number of draws made for NI seats too.
- * Both were captured on the tree before the Northern Ireland work (`314f7df`).
+ * They held from before the Northern Ireland work (`314f7df`) until the election
+ * model was reworked: regional parties' votes recorded as cast, a seat map
+ * dressed to the real national vote, softer amplifiers and regional swings.
+ * They were reset with that work, commit by commit, and are frozen again now.
+ * The new model takes no draw from the chamber's stream at creation, so the PRNG
+ * half of the creation pin did not move.
  *
  * The third pin, a twelve-year career, follows the whole simulation and so moves
- * whenever the world's results change (the first time: NI seats began to swing
- * and NI leader churn began to follow real gradients). It may be re-baselined,
- * in a commit of its own whose message says what model change justified it, with
- * `electionBalance.test.ts` green as the gate. The first two may not.
+ * whenever the world's results change. It may be re-baselined by the commit that
+ * changes them, whose message says what model change justified it, with
+ * `electionBalance.test.ts` green as the gate.
  *
  * NI seats and the parties that stand only in NI are left out of every hash on
  * purpose: their ballot moves them on its own stream, and that is allowed.
@@ -154,7 +158,7 @@ function careerHash(game: GameState): string {
   return fnv1a(JSON.stringify({ elections, tail }));
 }
 
-/** captured at 314f7df, before the Northern Ireland work. Never re-baselined. */
+/** Reset once, with the election model rework: see the file comment. */
 const PINNED_CREATION: Record<string, string> = {
   '2010/11': '3a9d7e3c', '2010/23': 'b62a2fc5', '2010/37': 'd1e91eb3',
   '2015/11': '29ffc967', '2015/23': 'ed306f14', '2015/37': '6d9188c3',
@@ -163,20 +167,20 @@ const PINNED_CREATION: Record<string, string> = {
   '2024/11': 'c0dff8e4', '2024/23': '2ad465dc', '2024/37': '195619eb',
 };
 const PINNED_FIRST_COUNT: Record<string, string> = {
-  '2010/11': '98178368', '2010/23': 'fd81c852', '2010/37': '1beff5c5',
-  '2015/11': 'aacf5528', '2015/23': 'b8954df7', '2015/37': '2b7a18ff',
-  '2017/11': 'a5d89dfd', '2017/23': '396af2cf', '2017/37': '856dc871',
-  '2019/11': 'eb574503', '2019/23': '15ecf0d5', '2019/37': '6d7c8a0b',
-  '2024/11': 'ccb18890', '2024/23': '748786b6', '2024/37': '60b76d41',
+  '2010/11': '753a49fc', '2010/23': '7d11a7b4', '2010/37': '9e827e73',
+  '2015/11': 'ef43c7fb', '2015/23': '226de02a', '2015/37': '1d30123f',
+  '2017/11': 'ae606e7a', '2017/23': '50484538', '2017/37': 'fb8a4d90',
+  '2019/11': '121828ba', '2019/23': '5cb14209', '2019/37': '9aee3bab',
+  '2024/11': '4c4433d0', '2024/23': 'a42dd853', '2024/37': '039256b3',
 };
 
 /** the twelve-year career. Re-baselined: see the file comment. */
 const PINNED_CAREER: Record<string, string> = {
-  '2010/11': 'ad9a5080', '2010/23': 'c749908b', '2010/37': '563c2881',
-  '2015/11': '94764cc3', '2015/23': '8ee03cbb', '2015/37': '431647d4',
-  '2017/11': 'eefcb466', '2017/23': 'eb4c5807', '2017/37': '426fa1e4',
-  '2019/11': '52d33d85', '2019/23': '114d0a42', '2019/37': 'e8e7c228',
-  '2024/11': '075ca9f6', '2024/23': '38cb751c', '2024/37': 'feff0452',
+  '2010/11': '07b663d2', '2010/23': '3e14107f', '2010/37': '291b06be',
+  '2015/11': '3eb3f8f6', '2015/23': '00193dcc', '2015/37': 'ab117e9b',
+  '2017/11': '421ed13f', '2017/23': '4d257f27', '2017/37': '0f63f0a0',
+  '2019/11': '3eef2e2c', '2019/23': '6afe07e7', '2019/37': 'f4b975e0',
+  '2024/11': 'f2b6e09a', '2024/23': 'd3b4151e', '2024/37': 'cc0ff374',
 };
 
 describe('the Commons random stream is pinned', () => {

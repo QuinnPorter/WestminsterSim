@@ -5,6 +5,8 @@ import { runElection } from '../election';
 import { officeTitleFor, officeTitle } from '../../data/offices';
 import { buildOfficeSpans } from '../../screens/ProfileScreen';
 import { Rng } from '../rng';
+import { updatePolling } from '../polling';
+import { migrateGameState } from '../../store/gameStore';
 import { Era, ElectionResult, GameState, PartyId } from '../../types/game';
 
 function makeGame(partyId: PartyId = 'lab', era: Era = '2024', seed = 1234) {
@@ -40,18 +42,49 @@ describe('wave 20 — never offered a job you already hold', () => {
   });
 });
 
-describe('wave 20 — display vote shares (regional parties scaled)', () => {
-  it('scales a region-strength SNP share down to a realistic national figure', () => {
+describe('a regional party’s vote at Westminster', () => {
+  it('is recorded as the national share it was cast as', () => {
     const g = makeGame('lab', '2024', 5);
-    // SNP polled at Scottish strength would over-read as a national 30%
-    g.polling.shares = { lab: 0.30, con: 0.27, snp: 0.30, ld: 0.07, green: 0.04, reform: 0.02 } as Record<PartyId, number>;
     const { result } = runElection(g, new Rng(5));
     const v = result.voteShares;
-    expect((v.snp ?? 0)).toBeLessThan(0.08);      // no longer an impossible ~30% national
-    expect((v.lab ?? 0)).toBeGreaterThan(0.25);   // GB parties are no longer compressed
-    const total = Object.values(v).reduce((s, x) => s + (x ?? 0), 0);
-    expect(total).toBeGreaterThan(0.98);
-    expect(total).toBeLessThan(1.02);
+    expect(v.snp ?? 0).toBeGreaterThan(0.01);   // polled at 2.5% of the UK
+    expect(v.snp ?? 0).toBeLessThan(0.05);
+    expect(Object.values(v).reduce((s, x) => s + (x ?? 0), 0)).toBeCloseTo(1, 6);
+  });
+
+  it('does not fade away from one election to the next', () => {
+    const seats: number[] = [];
+    for (let seed = 1; seed <= 12; seed++) {
+      const g = makeGame('lab', '2015', seed);
+      const rng = new Rng(seed * 77);
+      for (let i = 0; i < 3; i++) {
+        g.day = g.nextElectionBy;
+        updatePolling(g, rng, g.day);
+        const { result } = runElection(g, rng);
+        g.parliamentStart = g.day;
+        g.nextElectionBy = g.day + 1826;
+        if (i === 2) seats.push(result.seats.snp ?? 0);
+      }
+    }
+    seats.sort((a, b) => a - b);
+    expect(seats[6]).toBeGreaterThan(20);       // the old model left them with none
+  });
+
+  it('is put right in a save that filed it too small', () => {
+    const g = makeGame('lab', '2015', 9);
+    const cast = { con: 0.37, lab: 0.31, ukip: 0.13, ld: 0.08, snp: 0.05, green: 0.05, pc: 0.01 };
+    const count = (r: string) => g.seatMap.filter((s) => s.region === r).length / 650;
+    const slice: Record<string, number> = { snp: count('scotland'), pc: count('wales') };
+    const shrunk = Object.fromEntries(Object.entries(cast).map(([p, v]) => [p, v * (slice[p] ?? 1)]));
+    const total = Object.values(shrunk).reduce((a, b) => a + b, 0);
+    const filed = Object.fromEntries(Object.entries(shrunk).map(([p, v]) => [p, v / total]));
+    const { result } = runElection(g, new Rng(3));
+    result.voteShares = filed;
+    g.version = 15;
+    const once = migrateGameState(g);
+    for (const [p, v] of Object.entries(cast)) expect(once.elections[result.id].voteShares[p as PartyId]).toBeCloseTo(v, 6);
+    const again = migrateGameState(once);       // opening it twice changes nothing more
+    expect(again.elections[result.id].voteShares.snp).toBeCloseTo(cast.snp, 6);
   });
 });
 
