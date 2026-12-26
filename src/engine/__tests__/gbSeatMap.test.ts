@@ -3,6 +3,8 @@ import { Era, GameState, PartyId } from '../../types/game';
 import { PARLIAMENTS } from '../../data/parliaments';
 import { populistPartyForEra } from '../../data/parties';
 import { createNewGame } from '../newGame';
+import { regionalLeans } from '../election';
+import { Rng } from '../rng';
 
 const ERAS: Era[] = ['2010', '2015', '2017', '2019', '2024'];
 
@@ -48,5 +50,30 @@ describe('the Great Britain seat map', () => {
       return Math.sqrt(v.reduce((a, b) => a + (b - mean) ** 2, 0) / v.length) / mean;
     };
     expect(spread(populistPartyForEra('2024')!)).toBeLessThan(spread('ld') * 0.75);
+  });
+});
+
+describe('regional swings', () => {
+  it('differ by region, cancel out across the country and take no draw', () => {
+    const g = newGame('2019', 4);
+    const rng = new Rng(99);
+    const before = rng.state;
+    const leans = regionalLeans(g, PARLIAMENTS['2019'].baselineShares, {}, rng);
+    expect(rng.state).toBe(before);
+    expect(leans.ni).toBeUndefined();
+    const seats = g.seatMap.filter((s) => s.region !== 'ni');
+    for (const p of ['con', 'lab', 'ld'] as PartyId[]) {
+      const net = seats.reduce((a, s) => a + (leans[s.region]?.[p] ?? 0), 0) / seats.length;
+      expect(net).toBeCloseTo(0, 9);
+      const moves = Object.values(leans).map((l) => l?.[p] ?? 0);
+      expect(Math.max(...moves) - Math.min(...moves)).toBeGreaterThan(0.005);
+    }
+  });
+
+  it('leave out the parties that stand in one nation', () => {
+    const g = newGame('2019', 4);
+    const leans = regionalLeans(g, PARLIAMENTS['2019'].baselineShares, { snp: 0.09, pc: 0.06 }, new Rng(1));
+    expect(leans.scotland?.snp).toBeUndefined();
+    expect(leans.wales?.pc).toBeUndefined();
   });
 });
