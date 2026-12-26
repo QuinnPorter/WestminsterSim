@@ -4,6 +4,7 @@ import { arenaPolledParties, ballotParties } from './polling';
 import { normalisedShares } from '../generation/constituency';
 import { adjustRelationship, getRelationship, KIND_LABELS } from './relationships';
 import { clamp } from './rng';
+import { shiftVote } from './voteFlow';
 
 export const STAT_LABELS: Record<string, string> = {
   profile: 'Profile',
@@ -42,7 +43,8 @@ export function gainStat(state: GameState, key: StatKey, delta: number): number 
 /** Move a party's polling by `deltaPts` points and renormalise within the
  *  ballot that party belongs to: a Northern Ireland party moves the NI ballot
  *  and leaves the GB poll untouched; everyone else moves the chamber's own
- *  ballot. A party on neither is ignored. */
+ *  ballot. A party on neither is ignored. At Westminster the other side of the
+ *  move is felt mostly by the party's neighbours. */
 export function applyPollingShock(
   state: GameState,
   party: PartyId,
@@ -55,7 +57,11 @@ export function applyPollingShock(
   }
   const shares = state.polling.shares;
   if (shares[party] === undefined) return;
-  shockBallot(shares, arenaPolledParties(state), party, deltaPts);
+  if ((state.arena ?? 'uk') === 'uk') {
+    shiftVote(shares, arenaPolledParties(state), party, deltaPts / 100);
+  } else {
+    shockBallot(shares, arenaPolledParties(state), party, deltaPts);
+  }
 }
 
 function shockBallot(

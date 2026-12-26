@@ -5,6 +5,7 @@ import { chamberOf } from '../data/chambers';
 import { NI_POLLED, NI_WESTMINSTER } from '../data/niWestminster';
 import { normalisedShares } from '../generation/constituency';
 import { Rng } from './rng';
+import { SHARE_FLOOR, shiftVote } from './voteFlow';
 
 // ---------------------------------------------------------------------------
 // the Northern Ireland ballot
@@ -180,7 +181,8 @@ export function samplePolling(state: GameState): void {
 /** one ballot's weekly random walk from `fromDay` to `toDay`: noise scaled to
  *  each party's size, mean reversion toward its fundamentals, and the drag on
  *  the governing party once its honeymoon is over. Draws two numbers per party
- *  per week from `rng`, in party order. */
+ *  per week from `rng`, in party order. With `neighbours`, a move comes mostly
+ *  out of the parties next door; without it, evenly out of everyone. */
 function stepBallot(
   shares: Partial<Record<PartyId, number>>,
   polled: PartyId[],
@@ -189,20 +191,21 @@ function stepBallot(
   parliamentStart: GameDay,
   rng: Rng,
   fromDay: GameDay,
-  toDay: GameDay
+  toDay: GameDay,
+  neighbours = false
 ): void {
   let day = fromDay;
   while (day + WEEK <= toDay) {
     day += WEEK;
     for (const p of polled) {
       const current = shares[p] ?? funds[p] ?? 0.01;
-      let next = current
-        + rng.normal(0, weeklyNoiseFor(current))
+      let move = rng.normal(0, weeklyNoiseFor(current))
         + MEAN_REVERSION * ((funds[p] ?? 0.01) - current);
       if (p === gov && day - parliamentStart > HONEYMOON_DAYS) {
-        next -= GOVERNING_DRAG;
+        move -= GOVERNING_DRAG;
       }
-      shares[p] = Math.max(0.004, next);
+      if (neighbours) shiftVote(shares, polled, p, move);
+      else shares[p] = Math.max(SHARE_FLOOR, current + move);
     }
     // renormalise
     let total = 0;
@@ -216,7 +219,8 @@ export function updatePolling(state: GameState, rng: Rng, toDay: number): void {
   const from = state.polling.lastUpdated;
   stepBallot(
     state.polling.shares, arenaPolledParties(state), fundamentals(state),
-    state.government.governingParty, state.parliamentStart, rng, from, toDay
+    state.government.governingParty, state.parliamentStart, rng, from, toDay,
+    (state.arena ?? 'uk') === 'uk'
   );
   // the Northern Ireland ballot walks alongside, on its own stream. Every NI
   // party reverts toward its last result (none is a "minor" party there), and
