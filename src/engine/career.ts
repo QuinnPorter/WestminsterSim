@@ -52,6 +52,9 @@ import {
   relationshipValue, replaceLeader,
 } from './relationships';
 import { applyPollingShock, gainStat } from './effects';
+import {
+  CLEAR_WIN, clearTheAir, confidenceShare, easeDiscontent, isWounded, surviveVote, usesLetters,
+} from './letters';
 import { nominationBroker, nominationPush, nominationsGathered, nominationsNeeded } from './nominations';
 import { clearCommitteeChair } from './committeeChair';
 import {
@@ -1927,7 +1930,7 @@ export function seatProportionalTallies(
 
 /** floor on a player's final members'-ballot score (the appeal-weighted `playerFinal`);
  *  stops a hopeless candidate sneaking the crown on noise alone. Tuned vs sim. */
-const LEADERSHIP_WIN_THRESHOLD = 48;
+const LEADERSHIP_WIN_THRESHOLD = 41;
 
 /** Any sitting MP may put their name forward when the leadership falls vacant —
  *  even a backbencher. Whether they get anywhere is decided by support in the
@@ -2079,9 +2082,11 @@ function dropCountFor(remaining: number): number {
   return 1;
 }
 
-/** the player is held to a slightly higher bar in the ELIMINATION ballots (never the
- *  members' final), so being knocked out before the last two is ~10% likelier. Tuned vs sim. */
-const PRE_FINAL_HANDICAP = 3;
+/** the player is held to a higher bar in the ELIMINATION ballots, and again in the
+ *  members' final: a strong candidate (stats of 75 and up) is meant to win something
+ *  under two contests in five, and an ordinary one about one in seven. Tuned vs sim. */
+const PRE_FINAL_HANDICAP = 6;
+const FINAL_HANDICAP = 8.5;
 
 const ORDINALS = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh'];
 function ordinal(n: number): string {
@@ -2420,6 +2425,115 @@ function settlePledges(state: GameState, winnerId: string): void {
   state.player.promises = promises.filter((p) =>
     p.direction === 'made' ? winnerId === 'player' : p.characterId === winnerId
   );
+}
+
+// ---------- a leader's own MPs vote on them ----------
+
+/** the vote the letters force: the same one for a head of government or anyone else,
+ *  under the card each has always had */
+function partyVoteKind(state: GameState): 'pmPressure' | 'partyCoup' {
+  return playerIsPM(state) ? 'pmPressure' : 'partyCoup';
+}
+
+function partyVoteCard(state: GameState, rng: Rng, ev: ForcedEvent): DrawnCard {
+  const { members, headOffice } = chamberOf(state.arena);
+  const body = ev.payload?.defeat === true
+    ? `You said you would fight on, and they have taken you at your word. The letters went in before the bunting came down. Tonight your own ${members} vote, in secret, on whether the leader who lost the election should lead them into another.`
+    : ev.payload?.broken === true
+      ? `You named a day and then stayed past it. Nobody is hiding now: the letters are signed, dated and handed over in daylight. Tonight your own ${members} vote on whether to keep a leader whose word they have just priced.`
+      : isWounded(state)
+        ? `They came for you once and you only just held on, and you have been bleeding quietly ever since. The letters are in again. Tonight your own ${members} vote, in secret, on whether you go on.`
+        : `The chair of the parliamentary party asks for ten minutes and needs two. Enough letters have gone in. Tonight your own ${members} will vote, in secret, on whether you go on${playerIsPM(state) ? `, and ${headOffice} has gone very quiet` : ''}.`;
+  return {
+    cardId: `forced_partyvote_${state.day}`,
+    kind: partyVoteKind(state),
+    title: 'A vote of no confidence',
+    body,
+    choices: [
+      { label: 'Face the room and dare them', sublabel: 'could carry it, could sink it' },
+      { label: 'Offer jobs to the waverers', sublabel: 'steady, and noticed' },
+      { label: 'Concede a policy review', sublabel: 'the safest votes to find, at some cost to your word' },
+    ],
+    payload: { ...ev.payload, advance: rng.int(7, 14) },
+  };
+}
+
+function resolvePartyVote(
+  state: GameState, rng: Rng, card: DrawnCard, choiceIndex: number, deltas: StatDelta[],
+  gain: (stat: keyof PlayerStats, amount: number, label: string) => void
+): { text: string; deltas: StatDelta[] } {
+  const party = state.player.partyId;
+  const wasPm = playerIsPM(state);
+  const { members, head } = chamberOf(state.arena);
+  let campaign: number, line: string;
+  if (choiceIndex === 0) {
+    campaign = rng.chance(0.5) ? 8 : -6;
+    line = campaign > 0
+      ? 'You walk in without notes, take every question, and leave to a drumming of desks that sounds almost sincere.'
+      : 'You walk in without notes and dare them to do it to your face. It goes down as you might expect with people who prefer to do it behind your back.';
+  } else if (choiceIndex === 1) {
+    campaign = 3;
+    line = 'You spend the afternoon on the telephone, finding out what each of them has always wanted to be a minister for.';
+  } else {
+    campaign = 5;
+    line = 'You promise a review of the thing they hate, chaired by somebody they like. It is not surrender. It is on the way there.';
+  }
+  const share = confidenceShare(state, rng, {
+    campaign, broken: card.payload?.broken === true,
+    ...(card.payload?.defeat === true ? { seatsGained: (card.payload.seatsGained as number) ?? 0 } : {}),
+  });
+  if (choiceIndex === 0) gain('profile', 3, 'Profile');
+  if (choiceIndex === 1) gain('partyStanding', 2, 'Standing');
+  if (choiceIndex === 2) gain('integrity', -4, 'Integrity');
+
+  // the count, where there are enough of them for a count to be news
+  const voters = state.seats[party] ?? 0;
+  const forYou = Math.round((voters * share) / 100);
+  const against = voters - forYou;
+  const counted = voters >= 10;
+  const survived = counted ? forYou > against : share >= 50;
+  const partyName = PARTIES[party].shortName;
+
+  if (survived) {
+    const clear = share >= CLEAR_WIN;
+    surviveVote(state, share);
+    state.player.rebellionCount = Math.max(0, state.player.rebellionCount - 1);
+    // seeing off a challenge tests a soft mandate — it hardens
+    delete state.player.flags._softMandate;
+    if (!clear) gain('partyStanding', -6, 'Standing');
+    state.history.push({
+      kind: 'event', date: state.day,
+      headline: clear
+        ? `${state.player.name} wins a confidence vote of ${partyName} ${members}`
+        : counted
+          ? `${state.player.name} survives a confidence vote, but ${against} of ${forYou + against} ${partyName} ${members} vote to be rid of them`
+          : `${state.player.name} narrowly survives a confidence vote`,
+    });
+    const tally = counted ? `${forYou} for you, ${against} against. ` : '';
+    return {
+      text: clear
+        ? `${line} ${tally}You are safe, and under the rules nobody can try again for a year.`
+        : `${line} ${tally}You have won, in the sense that you have not lost. Nobody can try again for a year, and everybody now knows how many would like to.`,
+      deltas,
+    };
+  }
+  state.player.officeId = null;
+  state.player.officeSinceDay = null;
+  delete state.player.flags._pledgeResignBy;
+  state.history.push({ kind: 'roleChange', arena: state.arena ?? 'uk', date: state.day, officeId: null, how: 'resigned' });
+  state.history.push({
+    kind: 'event', date: state.day,
+    headline: wasPm ? `${state.player.name} is forced out as ${head}` : `${state.player.name} is ousted as leader`,
+  });
+  gain('profile', 3, 'Profile');
+  if (wasPm) realignAfterDisgrace(state, party);
+  resolveNpcLeadership(state, rng, party);
+  return {
+    text: `${line} ${counted ? `${forYou} for you, ${against} against. ` : ''}It is not enough. ${wasPm
+      ? 'You say what they all say at the lectern, about the honour of it, and watch a colleague take the keys.'
+      : 'You thank them for their candour and clear your desk while a colleague is measured for it.'} The back benches await, and perhaps a road back.`,
+    deltas,
+  };
 }
 
 /** the last pushes still open to a candidate short of names: one favour, one promise */
@@ -3077,7 +3191,9 @@ export function applyElectionAftermath(
   state: GameState,
   rng: Rng,
   result: ElectionResult,
-  playerWonSeat: boolean
+  playerWonSeat: boolean,
+  /** the House before the count, which `state.seats` no longer holds */
+  seatsBefore: GameState['seats'] = state.seats
 ): void {
   const prevGov = state.government.governingParty;
   const prevOpp = state.government.oppositionParty;
@@ -3416,12 +3532,24 @@ export function applyElectionAftermath(
     });
   }
 
-  // defeated leaders usually resign
-  if (playerIsLeader(state) && state.player.partyId === prevGov && changeOfGovernment) {
-    state.forcedQueue.push({
-      kind: 'resignPrompt',
-      payload: { reason: 'electionDefeat' },
-    });
+  // defeated leaders usually resign: one turned out of office, and one who asked
+  // for office and was refused it
+  if (playerIsLeader(state)) {
+    const mine = state.player.partyId;
+    const letters = usesLetters(state);
+    const turnedOut = mine === prevGov && changeOfGovernment;
+    const refused = letters && mine === prevOpp && mine !== newGov && !playerInGovernmentBloc(state);
+    if (turnedOut || refused) {
+      state.forcedQueue.push({
+        kind: 'resignPrompt',
+        payload: {
+          reason: 'electionDefeat',
+          ...(letters ? { refused, seatsGained: (result.seats[mine] ?? 0) - (seatsBefore[mine] ?? 0) } : {}),
+        },
+      });
+    } else if (letters && mine === newGov) {
+      clearTheAir(state);
+    }
   }
 
   // every parliament opens with the election of a Speaker. Offer it to an eligible
@@ -3977,9 +4105,17 @@ export function materializeForced(state: GameState, rng: Rng, ev: ForcedEvent): 
           cardId: `forced_resign_${state.day}`,
           kind: 'resignPrompt',
           title: 'After the defeat',
-          body: 'The exit poll was right. The party has lost, and the cameras are outside your door asking the same question: will you resign the leadership?',
-          choices: [{ label: 'Resign with dignity' }, { label: 'Fight on as leader' }],
-          payload: { reason, advance: rng.int(7, 14) },
+          body: ev.payload?.refused === true
+            ? `You asked ${chamberOf(state.arena).place} for the job and ${chamberOf(state.arena).place} said no. ${(ev.payload.seatsGained as number) > 0 ? 'There are more of you than there were, which your allies are saying loudly and everybody else is not.' : 'There are no more of you than there were.'} The cameras are outside your door asking the same question: will you resign the leadership?`
+            : 'The exit poll was right. The party has lost, and the cameras are outside your door asking the same question: will you resign the leadership?',
+          choices: [
+            { label: 'Resign with dignity' },
+            {
+              label: 'Fight on as leader',
+              ...(usesLetters(state) ? { sublabel: `your ${chamberOf(state.arena).members} will want a vote on it` } : {}),
+            },
+          ],
+          payload: { ...ev.payload, reason, advance: rng.int(7, 14) },
         };
       }
       if (reason === 'pledgeHonoured') {
@@ -4522,6 +4658,7 @@ export function materializeForced(state: GameState, rng: Rng, ev: ForcedEvent): 
       );
     }
     case 'pmPressure': {
+      if (usesLetters(state)) return partyVoteCard(state, rng, ev);
       const severe = ev.payload?.severe === true;
       return {
         cardId: `forced_pmpressure_${state.day}`,
@@ -4572,6 +4709,7 @@ export function materializeForced(state: GameState, rng: Rng, ev: ForcedEvent): 
       };
     }
     case 'partyCoup': {
+      if (usesLetters(state)) return partyVoteCard(state, rng, ev);
       const broken = ev.payload?.broken === true;
       return {
         cardId: `forced_coup_${state.day}`,
@@ -5736,6 +5874,16 @@ export function resolveForcedChoice(
         }
         gain('partyStanding', -12, 'Standing');
         adjustRelationship(state, 'rival', -10);
+        if (usesLetters(state)) {
+          state.forcedQueue.unshift({
+            kind: 'partyCoup',
+            payload: { defeat: true, seatsGained: card.payload?.seatsGained ?? 0 },
+          });
+          return {
+            text: 'You fight on. Half the party admires the steel. The other half has a pen in its hand, and by the end of the week there are more than enough letters for a vote.',
+            deltas,
+          };
+        }
         return {
           text: 'You fight on. Half the party admires the steel; the other half begins counting letters of no confidence.',
           deltas,
@@ -5766,7 +5914,7 @@ export function resolveForcedChoice(
         gain('profile', -6, 'Profile');
         applyPollingShock(state, state.player.partyId, -1.5);
         state.forcedQueue.unshift({
-          kind: playerIsPM(state) ? 'confidenceVote' : 'partyCoup',
+          kind: usesLetters(state) ? partyVoteKind(state) : playerIsPM(state) ? 'confidenceVote' : 'partyCoup',
           payload: { broken: true },
         });
         state.history.push({
@@ -5950,17 +6098,17 @@ export function resolveForcedChoice(
         // rescue a weak campaign
         const postalLock = !!contest.postalLock;
         // B3: the player's RECORD (accumulated standing, peak office reached, years
-        // served) is a real weight on the membership's verdict, not just the appeal.
-        // A sitting/former Chancellor with deep standing carries authority into the
-        // hall; an untested backbencher who fluked their way here does not.
+        // served) weighs a little on the membership's verdict, not just the appeal.
+        // A sitting/former Chancellor with deep standing carries some authority into
+        // the hall; an untested backbencher who fluked their way here does not.
         const finalist2 = card.payload?.finalistId as string | undefined;
         const recordGap = leadershipRecordScore(state) - (finalist2 ? fieldStrengthScore(state, [finalist2]) : 45);
         // momentum through the MP rounds carries into the hall (halved once postal votes lock)
         const momentumTerm = 0.4 * contest.momentum * (postalLock ? 0.5 : 1);
         const closingPitch = postalLock ? Math.round(change / 2) : change;
         const playerFinal =
-          0.7 * memberAppeal + 0.3 * (tallies.player ?? 50) + 0.30 * recordGap
-          + momentumTerm + closingPitch + rng.normal(0, 6);
+          0.7 * memberAppeal + 0.3 * (tallies.player ?? 50) + 0.10 * recordGap
+          + momentumTerm + closingPitch - FINAL_HANDICAP + rng.normal(0, 6);
         const finalistComp = finalist ? finalist.competence : 60;
         const finalistAppeal = 0.6 * finalistComp + (finalist ? rivalStrengthOf(finalist, rng) - 0.6 * finalistComp : 0) + 18;
         // a bigger field leaves a more fractured membership and a stronger
@@ -5974,8 +6122,7 @@ export function resolveForcedChoice(
         const margin = playerFinal - finalistFinal;
         const recordWin = recordGap >= 6;   // the player's record (B3) outranked the finalist
 
-        // a small (~5%) edge tips the closest contests the player's way
-        if (playerFinal * 1.08 >= finalistFinal && playerFinal >= LEADERSHIP_WIN_THRESHOLD) {
+        if (playerFinal >= finalistFinal && playerFinal >= LEADERSHIP_WIN_THRESHOLD) {
           makePlayerLeader(state, rng);
           gain('profile', 15, 'Profile');
           gain('partyStanding', 10, 'Standing');
@@ -6137,12 +6284,12 @@ export function resolveForcedChoice(
       // often. B3: that bar now SCALES with the player's record — a heavyweight (deep
       // standing, a great office reached, years served) gets a survival cushion and
       // reaches the final reliably, while an untested backbencher is shed early. The
-      // record edge vs the field (~±8 of effective tally at the extremes) is what makes
+      // record edge vs the field (~±4 of effective tally at the extremes) is what makes
       // a sitting Chancellor stop going 0-for and a fluke run stop happening.
       const rivalIds = Object.keys(tallies).filter((id) => id !== 'player');
       const recordEdge = clamp(
-        (leadershipRecordScore(state) - (rivalIds.length ? Math.max(40, fieldStrengthScore(state, rivalIds)) : 45)) * 0.28,
-        -9, 9
+        (leadershipRecordScore(state) - (rivalIds.length ? Math.max(40, fieldStrengthScore(state, rivalIds)) : 45)) * 0.14,
+        -5, 5
       );
       const effTally = (id: string) =>
         (tallies[id] ?? 0) - (id === 'player' ? PRE_FINAL_HANDICAP - recordEdge : 0);
@@ -7140,6 +7287,7 @@ export function resolveForcedChoice(
     }
 
     case 'pmPressure': {
+      if (usesLetters(state)) return resolvePartyVote(state, rng, card, choiceIndex, deltas, gain);
       const severe = card.payload?.severe === true;
       const s = state.player.stats;
       // B3 (polling collapse): a PM's authority is only partly their personal standing —
@@ -7359,6 +7507,7 @@ export function resolveForcedChoice(
       if (choiceIndex === 0) {
         // pledge a departure date — buys breathing room; enforced by the scheduler
         state.player.flags._pledgeResignBy = state.day + rng.int(240, 400);
+        easeDiscontent(state, 30);
         gain('integrity', 2, 'Integrity');
         state.player.rebellionCount = Math.max(0, state.player.rebellionCount - 1);
         applyPollingShock(state, state.player.partyId, 0.3);
@@ -7374,7 +7523,9 @@ export function resolveForcedChoice(
       if (choiceIndex === 1) {
         // refuse — escalate to a confidence vote (PM) or a leadership challenge (otherwise)
         gain('partyStanding', -6, 'Standing');
-        state.forcedQueue.unshift({ kind: playerIsPM(state) ? 'confidenceVote' : 'partyCoup' });
+        state.forcedQueue.unshift({
+          kind: usesLetters(state) ? partyVoteKind(state) : playerIsPM(state) ? 'confidenceVote' : 'partyCoup',
+        });
         return {
           text: 'You tell them where to put their timetable. The room empties in silence, and within hours the briefing war begins. A formal challenge is now only a matter of time — days, not weeks.',
           deltas,
@@ -7465,6 +7616,7 @@ export function resolveForcedChoice(
     }
 
     case 'partyCoup': {
+      if (usesLetters(state)) return resolvePartyVote(state, rng, card, choiceIndex, deltas, gain);
       const broken = card.payload?.broken === true;
       const s = state.player.stats;
       // B3 (polling collapse): a heave gathers force when the polls say the leader is an

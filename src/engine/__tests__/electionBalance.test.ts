@@ -2,7 +2,8 @@
 // makes majorities, but blowouts are the exception, the party that trails in votes
 // rarely runs away with the House, and the two big parties usually lead it without
 // having it to themselves. Bounds leave room for the career's stream to be re-rolled by
-// unrelated changes; the measured values are in the comments.
+// unrelated changes. Measured when they were set: majority .575, 400 or more seats .145,
+// Con and Lab the top two .932, no landslide for a party trailing in votes, of 1456.
 import { describe, it, expect } from 'vitest';
 import { Era, GameState, PartyId } from '../../types/game';
 import { createNewGame } from '../newGame';

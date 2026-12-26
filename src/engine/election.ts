@@ -390,6 +390,8 @@ function buildListResult(
 export interface RunElectionOutput {
   result: ElectionResult;
   playerWonSeat: boolean;
+  /** the House as it stood before the count */
+  seatsBefore: GameState['seats'];
 }
 
 /** can this party form the government of the chamber */
@@ -617,8 +619,9 @@ export function runElection(state: GameState, rng: Rng): RunElectionOutput {
   };
 
   state.elections[result.id] = result;
+  const seatsBefore = state.seats;
   state.seats = seats;
-  return { result, playerWonSeat };
+  return { result, playerWonSeat, seatsBefore };
 }
 
 /** re-point the player at the `idx`-th list seat of a region (the one their

@@ -70,18 +70,18 @@ const STRONG: Stats = { profile: 92, partyStanding: 92, competence: 92, constitu
 const MIDDLING: Stats = { profile: 60, partyStanding: 62, competence: 60, constituencyApproval: 55, integrity: 55 };
 
 describe('leadership contest calibration', () => {
-  it('a top-rank candidate wins clearly more often than not', () => {
-    let wins = 0; const runs = 60;
-    for (let i = 0; i < runs; i++) if (runContest(5000 + i * 13, STRONG, 1)) wins++;
+  it('a top-rank candidate wins a little under half the time: a real chance, never a formality', () => {
+    let wins = 0; const runs = 120;
+    for (let i = 0; i < runs; i++) if (runContest(5000 + i * 13, STRONG, 0)) wins++;
     const rate = wins / runs;
-    expect(rate).toBeGreaterThan(0.5);
-    expect(rate).toBeLessThan(0.95); // never a coronation
+    expect(rate).toBeGreaterThan(0.3);
+    expect(rate).toBeLessThan(0.65);
   });
 
-  it('a middling candidate usually loses', () => {
+  it('a middling candidate nearly always loses', () => {
     let wins = 0; const runs = 120;
     for (let i = 0; i < runs; i++) if (runContest(8000 + i * 11, MIDDLING, 0)) wins++;
-    expect(wins / runs).toBeLessThan(0.45); // a clear underdog
+    expect(wins / runs).toBeLessThan(0.2); // a clear underdog
   });
 
   it('a middling candidate is sometimes eliminated before the final two', () => {
@@ -158,7 +158,7 @@ describe('leadership contest structure', () => {
         titles.push(card.title);
         if (ev.payload?.finalRound) finalTitle = card.title;
       }
-      const pick = card.kind === 'leadershipStand' ? 0 : 1;
+      const pick = 0; // work the party: courting the members first is a good way to be knocked out
       resolveForcedChoice(game, rng, card, pick);
       stage++;
     }

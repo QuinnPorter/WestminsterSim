@@ -206,7 +206,7 @@ describe('Northern Ireland at Westminster: a career', () => {
     initCalendar(g);
     const rng = new Rng(g.rngState);
     nextStep(g, rng);
-    const allowed = /^(min_|whip$|chiefWhip$|leader$|pps$)/;
+    const allowed = /^(min_|whip$|chiefWhip$|leader$|pps$|speaker$)/;
     let shown = 0;
     // the first choice every time can lead home to Stormont, which is another track
     for (let turn = 0; turn < 250 && !g.gameOver && g.arena === 'uk'; turn++) {
