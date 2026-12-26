@@ -3,7 +3,7 @@ import { PARTIES } from '../data/parties';
 import { OFFICES } from '../data/offices';
 import { establishedCaucus, foundingNames } from '../data/caucuses';
 import { gainStat } from './effects';
-import { getRelationship } from './relationships';
+import { characterName, getRelationship } from './relationships';
 import { clamp } from './rng';
 
 /**
@@ -16,6 +16,7 @@ import { clamp } from './rng';
  */
 
 export const WINGS: Wing[] = ['left', 'centre', 'right'];
+export const WING_LABEL: Record<Wing, string> = { left: 'Left', centre: 'Centre', right: 'Right' };
 
 const LEAN: Record<Wing, -1 | 0 | 1> = { left: -1, centre: 0, right: 1 };
 
@@ -62,6 +63,21 @@ export function playerWing(state: GameState): Wing | null {
 export function wingOfId(state: GameState, id: string | undefined): Wing | null {
   if (!id) return null;
   return id === 'player' ? playerWing(state) : wingOf(state.characters[id]);
+}
+
+/** a name with the wing after it, "Jane Smith (Left)"; just the name where the
+ *  party has no wings */
+export function withWing(state: GameState, id: string | undefined, name = characterName(state, id)): string {
+  const wing = wingOfId(state, id);
+  return wing ? `${name} (${WING_LABEL[wing]})` : name;
+}
+
+/** how far a knocked-out leadership candidate's MPs lean to `a` over `b` for the
+ *  sake of their own wing: nothing where both share it, or neither does */
+export function wingLean(state: GameState, fallen: string, a: string, b: string | undefined): number {
+  const wing = wingOfId(state, fallen);
+  if (!wing) return 0;
+  return (Number(wingOfId(state, a) === wing) - Number(wingOfId(state, b) === wing)) * 0.08;
 }
 
 /** the wing of whoever leads a party in the live chamber */

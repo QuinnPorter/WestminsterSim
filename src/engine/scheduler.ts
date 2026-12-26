@@ -45,19 +45,9 @@ import { yearOf, monthOf } from './clock';
 import { reconcileCommitteeChair } from './committeeChair';
 import { reconcileCaucus } from './wings';
 import { Rng, sideRng } from './rng';
+import { softMandatePressure, stepDiscontent, usesLetters } from './letters';
+import { realignAfterDisgrace } from './support';
 import { seatsForMajorityIn } from './seats';
-
-/** a leader crowned without a real contest (a coronation or a squeezed-out challenger)
- *  carries a soft, never-tested mandate: their authority frays faster until they have
- *  either survived a heave or won an election. Adds to the pressure that triggers one.
- *  Decays to nothing after ~2 years — by then they are a known quantity. */
-function softMandatePressure(state: GameState): number {
-  const set = state.player.flags._softMandate as number | undefined;
-  if (set === undefined) return 0;
-  const age = state.day - set;
-  if (age >= 730) return 0;
-  return 10 * (1 - age / 730);
-}
 
 // ---------- calendar ----------
 // the table and its initialisation live in calendar.ts; the scheduler only
@@ -655,8 +645,8 @@ function nextStepCore(state: GameState, rng: Rng): void {
   if (forced) {
     if (forced.kind === 'electionNight') {
       jumpToPollingDay(state, rng, forced.payload?.pollingDay as number | undefined);
-      const { result, playerWonSeat } = runElection(state, rng);
-      applyElectionAftermath(state, rng, result, playerWonSeat);
+      const { result, playerWonSeat, seatsBefore } = runElection(state, rng);
+      applyElectionAftermath(state, rng, result, playerWonSeat, seatsBefore);
       state.pendingElectionId = result.id;
       state.currentCard = null;
       return;
@@ -1068,10 +1058,23 @@ function nextStepCore(state: GameState, rng: Rng): void {
 
   const coupCool = (state.player.flags._coupCooldownUntil as number) ?? 0;
 
+  // a party's own MPs keep count of its leader (letters.ts). When enough have written
+  // in they vote, or, now and then, the grey suits come first and ask for a date
+  if (playerIsLeader(state) && usesLetters(state)) {
+    if (stepDiscontent(state, cabinetAuthorityPressure(state))) {
+      state.forcedQueue.push({
+        kind: rng.chance(0.3) ? 'resignPledge' : playerIsPM(state) ? 'pmPressure' : 'partyCoup',
+      });
+      nextStep(state, rng);
+      return;
+    }
+  }
+
+  // Stormont's parties work the old way: each spell of pressure is a chance of a heave.
   // the pressures of Number 10: a PM under fire from poor polling, scandal,
   // their own rebellious backbenches or sheer longevity faces an authority
   // crisis — usually survivable, occasionally fatal to the premiership
-  if (playerIsPM(state) && state.day >= coupCool) {
+  if (playerIsPM(state) && !usesLetters(state) && state.day >= coupCool) {
     const polls = calibratedPolling(state, state.player.partyId);
     const tenureYears = (state.day - state.government.pmSinceDay) / 365;
     let pressure = 0;
@@ -1112,7 +1115,7 @@ function nextStepCore(state: GameState, rng: Rng): void {
   // the same pressures bear on a Leader of the Opposition or a minor-party
   // leader: a polling mire, rebellions, longevity, or simply failing to improve
   // on the position they inherited can trigger a heave (partyCoup) — or a deal
-  if (playerIsLeader(state) && !playerIsPM(state) && state.day >= coupCool) {
+  if (playerIsLeader(state) && !playerIsPM(state) && !usesLetters(state) && state.day >= coupCool) {
     const polls = partyPolling(state, state.player.partyId);
     const tenureYears = (state.day - (state.player.officeSinceDay ?? state.day)) / 365;
     const tookOver = (state.player.flags._leaderTookOverPolls as number) ?? polls;
@@ -1494,6 +1497,7 @@ function runNpcChurn(state: GameState, rng: Rng): boolean {
           ? `${leaderName} resigns as ${role} amid scandal`
           : `${leaderName} resigns as ${role} after a collapse in the polls`,
       });
+      if (isGov) realignAfterDisgrace(state, party);
       // if it's the player's own party, they may stand; otherwise an NPC succeeds
       openLeadershipVacancy(state, rng, party);
       return true;

@@ -8,7 +8,7 @@ import { seatSystemAt, SeatSystem } from '../data/chambers';
 import { generateName } from '../generation/characters';
 import { countSeats, listPrRebuildOptions, normalisedShares, rebuildForListPr } from '../generation/constituency';
 import { arenaBaseline, arenaPolledParties, ballotParties } from './polling';
-import { Rng } from './rng';
+import { Rng, sideRng } from './rng';
 import { seatsForMajorityIn, totalSeats } from './seats';
 import {
   allocateRegionList, constituencyWinsByRegion, dHondt, listSeatsOf, nthSeatIndex,
@@ -24,16 +24,16 @@ const PER_SEAT_NOISE = 0.015;
  *  unlosable governments become rarer without shifting the central outcome. */
 const CAMPAIGN_NOISE = 0.016;
 /** the right-populist slot — only one of these polls per era and they never co-occur.
- *  Their vote is spread thin (unlike the concentrated LD/Green vote), so under FPTP
- *  it should convert to seats a little WORSE than a mainstream party at the same
- *  share: a foothold is reachable, but a thin national vote must NOT sweep marginals
- *  everywhere (the old ×2.3 amplifier let 13% → ~290 seats). A real high-share surge
- *  can still break through. */
+ *  Their vote is spread thin and even across the map (`dressGbSeats`), so first past
+ *  the post punishes it on its own: plenty of second places and few seats up to the
+ *  high teens, then a steep climb once it starts to win them. */
 const POPULIST_PARTIES: PartyId[] = ['ukip', 'brexit', 'reform'];
 /** the populist swing-to-seat amplifier (applied to the portion of a positive swing
- *  above ~2pts). Set BELOW the mainstream ×1.6 so a spread populist vote converts a
- *  touch worse than a concentrated one. */
-const POPULIST_SWING_MULT = 1.4;
+ *  above ~2pts). Next to nothing: the seat map now carries the vote they really
+ *  cast, so the conversion no longer has to be made up here. A devolved chamber
+ *  keeps the value its own map was tuned with. */
+const POPULIST_SWING_MULT = 1.05;
+const DEVOLVED_POPULIST_SWING_MULT = 1.4;
 /** ceiling on a populist's amplified per-seat swing — a hard cap so even a large
  *  surge can't flip a whole block of marginals at once. Tuned against the seat sims. */
 const POPULIST_SWING_CAP = 0.52;
@@ -42,12 +42,20 @@ const POPULIST_SWING_CAP = 0.52;
  *  readily across all eras. Con/Lab are unaffected. */
 const MINOR_AMP_DAMP = 0.9;
 /** how much a real above-baseline swing is amplified into seats (the FPTP distortion).
- *  Lower = more proportional (seat share tracks vote share more closely). */
-const MAINSTREAM_AMP = 1.2;
+ *  Lower = more proportional (seat share tracks vote share more closely). Trimmed for
+ *  the Commons with the fitted seat map; the devolved chambers keep their own tuning. */
+const MAINSTREAM_AMP = 1.1;
+const DEVOLVED_MAINSTREAM_AMP = 1.2;
 /** per-seat vote-share bonus for the national vote-leader — tips marginals their
  *  way so a clear lead crosses the majority line more often. Trimmed slightly so
  *  blowout 400+ majorities are a touch rarer without dampening ordinary leads. */
-const WINNER_BONUS = 0.007;
+const WINNER_BONUS = 0.005;
+/** how far one region departs from the national swing at a general election (sd of
+ *  a party on 30%): a party can sweep the North West on a night it stalls in the
+ *  South. The departures cancel out across the country, so the vote is unmoved. */
+const REGIONAL_SWING_SD = 0.012;
+const REGIONAL_SWING_AT = 0.3;
+const REGIONAL_SWING_SALT = 0x5247; // 'RG'
 /** a party contesting under this share of the House is a regional party whose
  *  polled figure is a NATIONAL share of a vote that only exists in its own
  *  nation (the SNP, Plaid) */
@@ -153,6 +161,38 @@ function partyCoverage(state: GameState): Partial<Record<PartyId, number>> {
  *  Ireland's at Westminster): each polled party's move from the ballot's anchor */
 type RegionalSwing = Partial<Record<PartyId, number>>;
 
+/** Tonight's regional story at Westminster: each Britain-wide party's departure
+ *  from its national swing, region by region, weighted by seats so it nets to
+ *  nothing across the country. The SNP and Plaid are left out, their national
+ *  figure already being their own nation's mood, and Northern Ireland fights its
+ *  own ballot. Drawn from a side stream, so the count's own draws do not move. */
+export function regionalLeans(
+  state: GameState,
+  national: Partial<Record<PartyId, number>>,
+  coverage: Partial<Record<PartyId, number>>,
+  rng: Rng
+): Partial<Record<RegionId, RegionalSwing>> {
+  const side = sideRng(rng, state.day, REGIONAL_SWING_SALT);
+  const seatCount = new Map<RegionId, number>();
+  let total = 0;
+  for (const s of state.seatMap) {
+    if (s.region === 'ni') continue;
+    seatCount.set(s.region, (seatCount.get(s.region) ?? 0) + 1);
+    total++;
+  }
+  const regions = [...seatCount.keys()];
+  const out: Partial<Record<RegionId, RegionalSwing>> = {};
+  for (const r of regions) out[r] = {};
+  for (const p of arenaPolledParties(state)) {
+    if ((coverage[p] ?? 1) < REGIONAL_COVERAGE) continue;
+    const sd = REGIONAL_SWING_SD * Math.min(1, Math.sqrt((national[p] ?? 0) / REGIONAL_SWING_AT));
+    const drawn = regions.map(() => side.normal(0, sd));
+    const mean = regions.reduce((a, r, i) => a + drawn[i] * (seatCount.get(r) ?? 0), 0) / Math.max(1, total);
+    regions.forEach((r, i) => { out[r]![p] = drawn[i] - mean; });
+  }
+  return out;
+}
+
 function computeSeat(
   seat: SyntheticSeat,
   national: Partial<Record<PartyId, number>>,
@@ -167,7 +207,9 @@ function computeSeat(
   arena: GameState['arena'],
   /** the ballot this seat is actually fought on, when the headline poll does
    *  not cover it (a Northern Ireland seat at Westminster) */
-  regional?: RegionalSwing
+  regional?: RegionalSwing,
+  /** how far this seat's region departs from the national swing tonight */
+  lean?: RegionalSwing
 ): SeatOutcome {
   // the Speaker is conventionally unopposed
   if (seat.winner === 'spk' && !playerBoost) {
@@ -208,14 +250,16 @@ function computeSeat(
         const damp = isMajorIn(p, arena) ? 1 : MINOR_AMP_DAMP;
         if (POPULIST_PARTIES.includes(p)) {
           // a spread populist vote converts a little WORSE than mainstream, hard-capped
-          swing = Math.min(POPULIST_SWING_CAP, 0.02 + (swing - 0.02) * POPULIST_SWING_MULT * damp);
+          const mult = arena === 'uk' ? POPULIST_SWING_MULT : DEVOLVED_POPULIST_SWING_MULT;
+          swing = Math.min(POPULIST_SWING_CAP, 0.02 + (swing - 0.02) * mult * damp);
         } else {
           // convert a real swing to seats — big national leads earn a decisive
           // majority while a spread vote still converts reasonably (tuned vs sims)
-          swing = 0.02 + (swing - 0.02) * MAINSTREAM_AMP * damp;
+          const amp = arena === 'uk' ? MAINSTREAM_AMP : DEVOLVED_MAINSTREAM_AMP;
+          swing = 0.02 + (swing - 0.02) * amp * damp;
         }
       }
-      v += swing;
+      v += swing + (lean?.[p] ?? 0);
     } else if (regional?.[p] !== undefined) {
       v += (regional[p] ?? 0) * regionalScale;
     } else if (p === 'ind') {
@@ -343,43 +387,11 @@ function buildListResult(
   };
 }
 
-/** Convert the internal national shares into a realistic DISPLAY table. Regional
- *  parties (SNP / Plaid) are polled at their region's strength, which over-reads as a
- *  GB-wide figure (SNP showing ~23%). Scale a strict regional party down by its
- *  region's share of seats so the published table is sane and the GB parties aren't
- *  artificially compressed. DISPLAY ONLY — the seat model keeps using the unscaled
- *  `national`, so seat counts are unchanged. In a devolved chamber every party's
- *  coverage is 1, so this is a plain renormalisation there. */
-function displayVoteShares(
-  state: GameState,
-  national: Partial<Record<PartyId, number>>
-): Partial<Record<PartyId, number>> {
-  const regionSeats: Record<string, number> = {};
-  let totalSeats = 0;
-  for (const seat of state.seatMap) {
-    regionSeats[seat.region] = (regionSeats[seat.region] ?? 0) + 1;
-    totalSeats++;
-  }
-  const out: Partial<Record<PartyId, number>> = {};
-  for (const [pk, v] of Object.entries(national)) {
-    const p = pk as PartyId;
-    const regions = PARTIES[p]?.contestsRegions;
-    const coverage = regions
-      ? regions.reduce((n, r) => n + (regionSeats[r] ?? 0), 0) / (totalSeats || 1)
-      : 1;
-    // a strict regional party (contests well under half the seats) reads at region
-    // strength → rescale to a national figure; GB-wide parties are left untouched
-    out[p] = coverage < 0.5 ? (v ?? 0) * coverage : (v ?? 0);
-  }
-  let total = 0;
-  for (const v of Object.values(out)) total += v ?? 0;
-  if (total > 0) for (const k of Object.keys(out)) out[k as PartyId] = (out[k as PartyId] ?? 0) / total;
-  return out;
-}
-
 export interface RunElectionOutput {
   result: ElectionResult;
   playerWonSeat: boolean;
+  /** the House as it stood before the count */
+  seatsBefore: GameState['seats'];
 }
 
 /** can this party form the government of the chamber */
@@ -443,6 +455,8 @@ export function runElection(state: GameState, rng: Rng): RunElectionOutput {
     swings.ni = delta;
   }
 
+  const leans = arena === 'uk' ? regionalLeans(state, national, coverage, rng) : {};
+
   // the national vote-leader gets a small per-seat winner's bonus so a clear lead
   // converts into a single-party majority more often (see computeSeat)
   const leaderParty = (Object.entries(national) as [PartyId, number][])
@@ -505,7 +519,7 @@ export function runElection(state: GameState, rng: Rng): RunElectionOutput {
       isPlayerSeat
         ? { party: playerParty, pts: personalVote + incumbency + defectionPenalty }
         : null,
-      leaderBonus, polled, arena, swings[seat.region]
+      leaderBonus, polled, arena, swings[seat.region], leans[seat.region]
     );
 
     if (isPlayerSeat) {
@@ -596,7 +610,7 @@ export function runElection(state: GameState, rng: Rng): RunElectionOutput {
     arena,
     seats,
     ...(system.kind === 'fptp' ? {} : { listSeats }),
-    voteShares: displayVoteShares(state, national),
+    voteShares: { ...national },
     ...(niShares ? { regionalShares: { ni: niShares } } : {}),
     playerResult,
     outcome,
@@ -605,8 +619,9 @@ export function runElection(state: GameState, rng: Rng): RunElectionOutput {
   };
 
   state.elections[result.id] = result;
+  const seatsBefore = state.seats;
   state.seats = seats;
-  return { result, playerWonSeat };
+  return { result, playerWonSeat, seatsBefore };
 }
 
 /** re-point the player at the `idx`-th list seat of a region (the one their

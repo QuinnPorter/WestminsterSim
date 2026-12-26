@@ -268,10 +268,27 @@ export interface Player {
   wing?: Wing;
   /** the party caucus they chair, below cabinet rank in the Commons */
   caucus?: CaucusRole;
+  /** how their own MPs feel about them as leader; absent until they lead a party.
+   *  Always through engine/letters.ts, and never shown as a number. */
+  leaderPressure?: LeaderPressure;
   /** banked favours the player can spend at key moments */
   favours: Favour[];
   /** job promises made or received during leadership contests — the debt ledger */
   promises: Pledge[];
+}
+
+/** the letters of no confidence against a player who leads a party */
+export interface LeaderPressure {
+  /** the day this leadership began: another one starts the count again */
+  since: GameDay;
+  /** 0-100 */
+  discontent: number;
+  /** when the count was last brought up to date */
+  lastDay: GameDay;
+  /** the loudest warning already given: 0 none, 1 murmurs, 2 a plot */
+  hint: number;
+  /** the day they only just survived a vote */
+  woundedDay?: GameDay;
 }
 
 /** a caucus the player chairs: a wing of the party, organised */
@@ -319,12 +336,27 @@ export interface RegionalBallot {
   lastResult?: Partial<Record<PartyId, number>>;
 }
 
+/** what each party can count on at Westminster, under the weekly polls. It drifts
+ *  over the years on a stream of its own (engine/support.ts). */
+export interface PublicSupport {
+  shares: Partial<Record<PartyId, number>>;
+  /** the last quarter it was stepped to */
+  lastStep: GameDay;
+  rngState: number;
+  /** a realignment under way: one party losing ground to another, by quarters */
+  realignment?: { from: PartyId; to: PartyId; step: number; left: number };
+  /** when the last one began; they are years apart */
+  lastRealignment?: GameDay;
+}
+
 export interface PollingState {
   /** GB-wide shares, 0..1, sum ≈ 1 (NI parties excluded) */
   shares: Partial<Record<PartyId, number>>;
   lastUpdated: GameDay;
   /** the Northern Ireland ballot, present in the Commons */
   ni?: RegionalBallot;
+  /** the slow tide under the GB poll, present in the Commons */
+  support?: PublicSupport;
 }
 
 export interface PollSnapshot {

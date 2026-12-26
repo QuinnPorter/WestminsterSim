@@ -10,6 +10,7 @@ import { SHADOW_CARDS } from './shadow';
 import { SHADOW_PORTFOLIO_CARDS } from './shadowPortfolio';
 import { LEADERSHIP_CARDS } from './leadership';
 import { LEADER_EXTRA_CARDS } from './leaderExtra';
+import { LEADERSHIP_LIFE_CARDS } from './leadershipLife';
 import { CRISIS_CARDS } from './crisis';
 import { PORTFOLIO_CARDS } from './portfolio';
 import { PORTFOLIO_EXTRA_CARDS } from './portfolioExtra';
@@ -65,6 +66,7 @@ export const ALL_CARDS: DecisionCard[] = [
   ...SHADOW_PORTFOLIO_CARDS,
   ...LEADERSHIP_CARDS,
   ...LEADER_EXTRA_CARDS,
+  ...LEADERSHIP_LIFE_CARDS,
   ...CRISIS_CARDS,
   ...PORTFOLIO_CARDS,
   ...PORTFOLIO_EXTRA_CARDS,

@@ -1,10 +1,12 @@
-import { Era, GameDay, GameState, PartyId, PollSnapshot, RegionalBallot } from '../types/game';
+import { Era, GameDay, GameState, PartyId, PollSnapshot, RegionalBallot, SyntheticSeat } from '../types/game';
 import { PARLIAMENTS } from '../data/parliaments';
-import { isMajorIn, polledPartiesForArena } from '../data/parties';
+import { PARTIES, isMajorIn, polledPartiesForArena } from '../data/parties';
 import { chamberOf } from '../data/chambers';
 import { NI_POLLED, NI_WESTMINSTER } from '../data/niWestminster';
 import { normalisedShares } from '../generation/constituency';
 import { Rng } from './rng';
+import { stepSupport, supportFundamentals } from './support';
+import { SHARE_FLOOR, shiftVote } from './voteFlow';
 
 // ---------------------------------------------------------------------------
 // the Northern Ireland ballot
@@ -84,6 +86,24 @@ export function lastElectionShares(state: GameState): Partial<Record<PartyId, nu
   return arenaBaseline(state);
 }
 
+/** Undo the shrinking older versions applied to a stored Westminster result.
+ *  They multiplied a regional party's NATIONAL share by its nation's slice of
+ *  the House a second time and renormalised, so the SNP's 4.7% was filed as
+ *  0.4%, and polling then sank toward that figure until the party vanished.
+ *  Dividing the slice back out and renormalising recovers the shares exactly. */
+export function restoreRegionalShares(
+  voteShares: Partial<Record<PartyId, number>>, seatMap: SyntheticSeat[]
+): Partial<Record<PartyId, number>> {
+  const parties = Object.keys(voteShares) as PartyId[];
+  const restored: Partial<Record<PartyId, number>> = {};
+  for (const p of parties) {
+    const regions = PARTIES[p]?.contestsRegions ?? [];
+    const slice = seatMap.filter((s) => regions.includes(s.region)).length / Math.max(1, seatMap.length);
+    restored[p] = (voteShares[p] ?? 0) / (slice > 0 && slice < 0.5 ? slice : 1);
+  }
+  return normalisedShares(restored, parties);
+}
+
 /** the live chamber's structural baseline — the shares its swing is measured
  *  from. Devolved chambers carry their own; the Commons falls back to the era. */
 export function arenaBaseline(state: GameState): Partial<Record<PartyId, number>> {
@@ -106,7 +126,8 @@ const MINOR_FUND_BLEND = 0.92;
  *  run away to overtake the main parties every time (they still can in a strong cycle). */
 const MINOR_FUND_CAP = 1.3;
 
-/** long-run "fundamentals" each party's polling reverts toward */
+/** long-run "fundamentals" each party's polling reverts toward in a chamber with no
+ *  tide of its own (the devolved ones; Westminster's are in support.ts) */
 function fundamentals(state: GameState): Partial<Record<PartyId, number>> {
   const last = lastElectionShares(state);
   const baseline = arenaBaseline(state);
@@ -162,7 +183,8 @@ export function samplePolling(state: GameState): void {
 /** one ballot's weekly random walk from `fromDay` to `toDay`: noise scaled to
  *  each party's size, mean reversion toward its fundamentals, and the drag on
  *  the governing party once its honeymoon is over. Draws two numbers per party
- *  per week from `rng`, in party order. */
+ *  per week from `rng`, in party order. With `neighbours`, a move comes mostly
+ *  out of the parties next door; without it, evenly out of everyone. */
 function stepBallot(
   shares: Partial<Record<PartyId, number>>,
   polled: PartyId[],
@@ -171,20 +193,21 @@ function stepBallot(
   parliamentStart: GameDay,
   rng: Rng,
   fromDay: GameDay,
-  toDay: GameDay
+  toDay: GameDay,
+  neighbours = false
 ): void {
   let day = fromDay;
   while (day + WEEK <= toDay) {
     day += WEEK;
     for (const p of polled) {
       const current = shares[p] ?? funds[p] ?? 0.01;
-      let next = current
-        + rng.normal(0, weeklyNoiseFor(current))
+      let move = rng.normal(0, weeklyNoiseFor(current))
         + MEAN_REVERSION * ((funds[p] ?? 0.01) - current);
       if (p === gov && day - parliamentStart > HONEYMOON_DAYS) {
-        next -= GOVERNING_DRAG;
+        move -= GOVERNING_DRAG;
       }
-      shares[p] = Math.max(0.004, next);
+      if (neighbours) shiftVote(shares, polled, p, move);
+      else shares[p] = Math.max(SHARE_FLOOR, current + move);
     }
     // renormalise
     let total = 0;
@@ -196,9 +219,13 @@ function stepBallot(
 /** advance the polling random walk over elapsed days */
 export function updatePolling(state: GameState, rng: Rng, toDay: number): void {
   const from = state.polling.lastUpdated;
+  const tidal = (state.arena ?? 'uk') === 'uk' && !!state.polling.support;
+  if (tidal) stepSupport(state, arenaBaseline(state), arenaPolledParties(state), toDay);
   stepBallot(
-    state.polling.shares, arenaPolledParties(state), fundamentals(state),
-    state.government.governingParty, state.parliamentStart, rng, from, toDay
+    state.polling.shares, arenaPolledParties(state),
+    tidal ? supportFundamentals(state, lastElectionShares(state), arenaPolledParties(state)) : fundamentals(state),
+    state.government.governingParty, state.parliamentStart, rng, from, toDay,
+    (state.arena ?? 'uk') === 'uk'
   );
   // the Northern Ireland ballot walks alongside, on its own stream. Every NI
   // party reverts toward its last result (none is a "minor" party there), and

@@ -2,7 +2,7 @@ import {
   ArenaId, DevolvedArenaId, Era, PartyId, RegionId, SyntheticSeat,
 } from '../types/game';
 import { PARTIES, populistPartyForEra } from '../data/parties';
-import { SeatMatrix } from '../data/parliaments';
+import { PARLIAMENTS, SeatMatrix } from '../data/parliaments';
 import { CONSTITUENCY_POOLS } from '../data/constituencyNames';
 import { ListRegion } from '../data/chambers';
 import { LIST_RATIO, LegislatureSnapshot } from '../data/devolved';
@@ -260,8 +260,12 @@ export function generateSeatMap(
     }
   }
 
-  // the Commons' Northern Ireland seats are real places with a real vote
-  if (arena === 'uk') dressNiSeats(seatMap, era);
+  // the generated Commons seats are fitted to the vote their era really cast; its
+  // Northern Ireland seats are real places with a real vote of their own
+  if (arena === 'uk') {
+    dressGbSeats(seatMap, era);
+    dressNiSeats(seatMap, era);
+  }
 
   // A regional party only stands where it actually fights elections: the SNP in
   // Scotland, Plaid Cymru in Wales, the NI parties in Northern Ireland. If the
@@ -326,6 +330,114 @@ export function dressNiSeats(seatMap: SyntheticSeat[], era: Era): void {
   const keys = new Set<PartyId>();
   for (const seat of niSeats) for (const p of Object.keys(seat.shares) as PartyId[]) keys.add(p);
   calibrateToVoteShares(niSeats, data.shares, [...keys], { existingKeysOnly: true });
+}
+
+/** how much wider than the generated margin each era's real majorities were. The
+ *  generator's median majority is about 11 points; the real House ran from 13 (2024)
+ *  to over 20 (2015-2019), and those safe seats are what stops a modest national
+ *  lead from becoming a landslide. */
+const GB_MARGIN_SCALE: Record<Era, number> = {
+  '2010': 1.35, '2015': 1.8, '2017': 1.8, '2019': 1.8, '2024': 1.15,
+};
+/** the narrowest lead a sitting party starts with, and the widest */
+const GB_MARGIN_MIN = 0.01;
+const GB_MARGIN_MAX = 0.6;
+/** how much of the generated seat-to-seat variation a losing party's vote keeps
+ *  (1 = all of it). A right-populist vote is spread thin and even across the
+ *  country: plenty of second places, few strongholds. */
+const GB_SPREAD_POPULIST = 0.25;
+const GB_SPREAD_TARGETED = 1;    // the Lib Dems and Greens work their targets
+const GB_SPREAD_DEFAULT = 0.8;
+/** calibration passes. The fit has settled by here; stopping short leaves a spread
+ *  vote a little too flat to win seats when it surges. */
+const GB_FIT_PASSES = 24;
+
+function gbSpread(p: PartyId, era: Era): number {
+  if (p === populistPartyForEra(era)) return GB_SPREAD_POPULIST;
+  return p === 'ld' || p === 'green' ? GB_SPREAD_TARGETED : GB_SPREAD_DEFAULT;
+}
+
+/**
+ * Fit the generated Great Britain seats to the vote their era really cast. The
+ * generator derives a seat's shares from seat counts, so a party with few seats
+ * (UKIP's 13% in 2015) was barely on the map and could never turn votes into
+ * seats, while the winners' margins were all thin enough to go in one swing.
+ *
+ * Every winner is kept, with the generated margin stretched to the era's; the
+ * losing parties' shares are then scaled until the vote the whole map implies
+ * matches the published one.
+ *
+ * Deterministic and key-preserving, like `dressNiSeats`: it takes no Rng and
+ * only rewrites shares a seat already has, so no draw moves in any career.
+ */
+export function dressGbSeats(seatMap: SyntheticSeat[], era: Era): void {
+  const seats = seatMap.filter((s) => s.region !== 'ni' && s.winner !== 'spk');
+  if (seats.length === 0) return;
+  const target = PARLIAMENTS[era].baselineShares;
+  const parties = Object.keys(target) as PartyId[];
+  const targetTotal = parties.reduce((a, p) => a + (target[p] ?? 0), 0);
+  const index = new Map(parties.map((p, i) => [p, i]));
+
+  // each party's average share where it lost, so a seat's own share can be read
+  // as "better or worse than usual here"
+  const sum = parties.map(() => 0);
+  const count = parties.map(() => 0);
+  for (const s of seats) {
+    for (const [p, v] of Object.entries(s.shares) as [PartyId, number][]) {
+      const i = index.get(p);
+      if (i === undefined || p === s.winner) continue;
+      sum[i] += v;
+      count[i]++;
+    }
+  }
+
+  const fitted = seats.map((seat) => {
+    const losers = (Object.keys(seat.shares) as PartyId[]).filter((p) => p !== seat.winner);
+    const best = Math.max(0, ...losers.map((p) => seat.shares[p] ?? 0));
+    const lead = ((seat.shares[seat.winner] ?? 0) - best) * GB_MARGIN_SCALE[era];
+    return {
+      seat,
+      winner: index.get(seat.winner) ?? -1,
+      margin: Math.min(GB_MARGIN_MAX, Math.max(GB_MARGIN_MIN, lead)),
+      losers: losers.map((p) => {
+        const i = index.get(p) ?? -1;
+        const average = i >= 0 && count[i] > 0 ? sum[i] / count[i] : 1;
+        return {
+          party: p, i,
+          local: Math.max(0.02, (seat.shares[p] ?? 0) / average) ** gbSpread(p, era),
+          raw: 0,
+        };
+      }),
+    };
+  });
+
+  const weight = parties.map((p) => target[p] ?? 0);
+  for (let pass = 0; pass < GB_FIT_PASSES; pass++) {
+    const implied = parties.map(() => 0);
+    const last = pass === GB_FIT_PASSES - 1;
+    for (const f of fitted) {
+      let total = 0;
+      let top = 0;
+      for (const l of f.losers) {
+        l.raw = (l.i >= 0 ? weight[l.i] : 0.01) * l.local;
+        total += l.raw;
+        if (l.raw > top) top = l.raw;
+      }
+      // the winner sits `margin` ahead of the runner-up, and the seat sums to one
+      const k = (1 - f.margin) / (total + top);
+      const winnerShare = k * top + f.margin;
+      if (f.winner >= 0) implied[f.winner] += winnerShare / seats.length;
+      for (const l of f.losers) if (l.i >= 0) implied[l.i] += (k * l.raw) / seats.length;
+      if (last) {
+        f.seat.shares[f.seat.winner] = winnerShare;
+        for (const l of f.losers) f.seat.shares[l.party] = k * l.raw;
+        f.seat.base = { ...f.seat.shares };
+      }
+    }
+    parties.forEach((p, i) => {
+      weight[i] *= (target[p] ?? 0) / targetTotal / Math.max(1e-6, implied[i]);
+    });
+  }
 }
 
 /** pick the player's seat from `candidates`: one their party holds, else the most

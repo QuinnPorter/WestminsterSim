@@ -107,8 +107,7 @@ describe('the draft', () => {
   });
 
   it('asks a well-known London MP in a good share of careers, and never with the interludes off', () => {
-    // about eight eligible ticks in the window at MAYOR_DRAFT_CHANCE (0.06) each at
-    // full regional strength: 1 - (1 - 0.06)^8 ≈ 0.39 of careers, so 15.6 ± 3.1 of 40
+    // about half of such careers are asked (85 of 160 when measured), so 21 ± 3.2 of 40
     const run = (on: boolean) => {
       INTERLUDES.mayorDraft = on;
       try {
@@ -124,15 +123,16 @@ describe('the draft', () => {
     };
     expect(run(false)).toBe(0);
     const drafted = run(true);
-    expect(drafted).toBeGreaterThanOrEqual(9);
-    expect(drafted).toBeLessThanOrEqual(24);
+    expect(drafted).toBeGreaterThanOrEqual(11);
+    expect(drafted).toBeLessThanOrEqual(31);
   });
 
   it('a selected candidate fights the count on polling day and, winning, leaves the Commons', () => {
     let wins = 0;
     let fought = 0;
     for (let seed = 1; seed <= 30; seed++) {
-      const g = game({ seed, profile: 70 });
+      // half of them stand for the party London tends to turn down
+      const g = game({ seed, profile: 70, partyId: seed % 2 === 0 ? 'lab' : 'con' });
       g.day = isoToDay('2020-09-01');
       const pollingDay = isoToDay('2021-05-06');
       g.player.mayorCandidacy = { mayoralty: 'london', pollingDay };

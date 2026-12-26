@@ -18,7 +18,8 @@ import { OFFICES } from '../data/offices';
 import { PARLIAMENTS } from '../data/parliaments';
 import { polledPartiesForEra } from '../data/parties';
 import { canJump, jumpPartyOptions, jumpTargets, jumpToArena } from '../engine/arena';
-import { arenaPolledParties, pollSnapshot, seedNiBallot } from '../engine/polling';
+import { arenaPolledParties, pollSnapshot, restoreRegionalShares, seedNiBallot } from '../engine/polling';
+import { supportForOldSave } from '../engine/support';
 import { chamberOf } from '../data/chambers';
 import { speakAsChamber } from '../engine/chamberVoice';
 import { ArenaId, OfficeId, PartyId } from '../types/game';
@@ -204,6 +205,26 @@ export function migrateGameState(game: GameState): GameState {
   // are optional and absent on every older save, which is a sitting member.
   // v15 — wings and caucuses: `player.wing`, `player.caucus` and `character.wing`
   // are optional, and an absent wing has a reading (engine/wings.ts).
+  // v16 — a Westminster result now records the vote as it was cast. Older ones
+  // shrank the SNP's and Plaid's shares a second time; put those right, once.
+  if ((game.version ?? 0) < 16) {
+    const commonsMap = game.arena === 'uk' ? game.seatMap : game.dormant.uk?.seatMap;
+    if (commonsMap?.length) {
+      for (const r of Object.values(game.elections)) {
+        if (r.arena === 'uk') r.voteShares = restoreRegionalShares(r.voteShares, commonsMap);
+      }
+    }
+    // …and give the Commons, live or behind a devolved career, its tide of support
+    const commons = game.arena === 'uk' ? game.polling : game.dormant.uk?.polling;
+    if (commons && !commons.support) {
+      const last = Object.values(game.elections)
+        .filter((r) => r.arena === 'uk')
+        .sort((a, b) => b.date - a.date)[0]?.voteShares;
+      commons.support = supportForOldSave(
+        last ?? PARLIAMENTS[game.startEra].baselineShares, game.startEra, game.rngState, commons.lastUpdated
+      );
+    }
+  }
   // clear any "ghost" ministers carrying a cabinet title they no longer hold
   // (e.g. an NPC the player displaced in an older save). Idempotent.
   reconcileCharacterOffices(game);

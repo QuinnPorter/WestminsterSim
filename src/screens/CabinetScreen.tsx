@@ -12,8 +12,7 @@ import { Avatar } from '../avatar/Avatar';
 import { tap } from '../native/haptics';
 import { executiveInBeing, hasOfficialOpposition } from '../engine/executive';
 import { formatMonthYear } from '../engine/clock';
-import { BenchLean, benchLean, wingOf, wingOfId } from '../engine/wings';
-import { WING_LABEL } from '../components/WingPicker';
+import { BenchLean, WING_LABEL, benchLean, wingOf, wingOfId } from '../engine/wings';
 import './CabinetScreen.css';
 
 export function CabinetScreen({ game }: { game: GameState }) {

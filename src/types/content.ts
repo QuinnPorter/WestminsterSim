@@ -61,6 +61,17 @@ export interface Requirement {
   /** 'leading' → only while the player chairs a party caucus; 'invitable' →
    *  only while they could be asked to chair their wing's established one */
   caucus?: 'leading' | 'invitable';
+  /** only while the player leads a party whose own MPs have begun to turn: 'murmurs'
+   *  → from the first grumbling on, 'plot' → once it is organised, 'wounded' → in the
+   *  year after only just surviving a vote */
+  letters?: 'murmurs' | 'plot' | 'wounded';
+  /** the fewest seats the player's party can hold for the card to make sense: one that
+   *  counts heads needs heads to count */
+  minSeats?: number;
+  /** people the card is about, who must still be in the player's party and in politics */
+  cast?: RelationshipKind[];
+  /** true → only while another big party is choosing a leader (never put to a Speaker) */
+  contestElsewhere?: boolean;
 }
 
 export type CardTrigger =
@@ -80,6 +91,9 @@ export interface EffectSpec {
   setFlags?: Record<string, boolean | number>;
   addHeadline?: string;
   trigger?: CardTrigger;
+  /** letters of no confidence against a player who leads a party: up is worse. Never
+   *  shown to the player, and nothing for anybody else */
+  discontent?: number;
   /** bank a favour owed by the current holder of this relationship */
   grantFavour?: { kind: RelationshipKind; note?: string };
   /** spend (consume) one banked favour — any kind qualifies (favours are one currency) */

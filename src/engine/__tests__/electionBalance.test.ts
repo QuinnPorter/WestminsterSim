@@ -1,9 +1,9 @@
-// Regression guard for the softened seat model (mainstream swing amplifier 1.6→1.5,
-// WINNER_BONUS 0.008→0.007). Drives many deterministically-seeded careers and checks
-// that blowout 400+ majorities are a touch rarer and that a party trailing in the
-// popular vote rarely holds a 400+ landslide — without suppressing majorities overall.
-// Reverting the constants pushes these numbers back over the thresholds (the pre-tune
-// model gave ~30% 400+ and ~2x the sub-plurality landslides on the same seeds).
+// The balance of Westminster elections over whole careers: first past the post still
+// makes majorities, but blowouts are the exception, the party that trails in votes
+// rarely runs away with the House, and the two big parties usually lead it without
+// having it to themselves. Bounds leave room for the career's stream to be re-rolled by
+// unrelated changes. Measured when they were set: majority .575, 400 or more seats .145,
+// Con and Lab the top two .932, no landslide for a party trailing in votes, of 1456.
 import { describe, it, expect } from 'vitest';
 import { Era, GameState, PartyId } from '../../types/game';
 import { createNewGame } from '../newGame';
@@ -42,42 +42,46 @@ function runCareer(seed: number, years: number, era: Era): GameState {
   return game;
 }
 
-describe('election balance (softened amplifier + winner bonus)', () => {
-  it('keeps majorities common but makes 400+ landslides a touch rarer', () => {
+describe('election balance', () => {
+  it('keeps majorities common, landslides rare and the top two mostly Con and Lab', () => {
     const eras: Era[] = ['2010', '2015', '2017', '2019', '2024'];
-    let nElections = 0, nMajority = 0, n400 = 0, nSubPlurality = 0;
+    let nElections = 0, nMajority = 0, n400 = 0, nSubPlurality = 0, nTopTwo = 0;
+    const snp: number[] = [];
     const CAREERS = 240, YEARS = 30;
     for (let i = 0; i < CAREERS; i++) {
       const game = runCareer(50000 + i, YEARS, eras[i % eras.length]);
       for (const e of Object.values(game.elections)) {
         nElections++;
-        const topSeat = (Object.entries(e.seats) as [PartyId, number][])
-          .sort((a, b) => b[1] - a[1])[0];
-        const maxSeats = topSeat?.[1] ?? 0;
+        const ranked = (Object.entries(e.seats) as [PartyId, number][]).sort((a, b) => b[1] - a[1]);
+        const maxSeats = ranked[0]?.[1] ?? 0;
         if (e.outcome === 'majority') nMajority++;
+        if (ranked.slice(0, 2).every(([p]) => p === 'con' || p === 'lab')) nTopTwo++;
+        snp.push(e.seats.snp ?? 0);
         if (maxSeats >= 400) {
           n400++;
           const topVote = (Object.entries(e.voteShares) as [PartyId, number][])
             .sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0))[0]?.[0];
-          if (topVote !== topSeat?.[0]) nSubPlurality++; // seat-winner trailed in votes
+          if (topVote !== ranked[0]?.[0]) nSubPlurality++; // seat-winner trailed in votes
         }
       }
     }
+    const measured = `majority ${(nMajority / nElections).toFixed(3)}, 400+ ${(n400 / nElections).toFixed(3)}, `
+      + `top two ${(nTopTwo / nElections).toFixed(3)}, sub-plurality ${nSubPlurality} of ${nElections}`;
 
-    // sanity
-    expect(nElections).toBeGreaterThan(1000);
-    // majorities stay common (the softening must not gut decisive results)
-    expect(nMajority / nElections).toBeGreaterThan(0.50);
-    expect(nMajority / nElections).toBeLessThan(0.82);
-    // 400+ landslides: a touch rarer than the old model (~30% on these seeds).
-    // Margin above 0.30 to tolerate RNG-stream drift from unrelated engine changes
-    // on the same seeds (the career sim threads one RNG through everything), and
-    // the regional-party swing fix: the SNP's vote now moves with its own nation's
-    // mood rather than a diluted national figure, so a Westminster landslide picks
-    // up a few more Scottish seats than it used to (~0.33 on these seeds).
-    expect(n400 / nElections).toBeLessThan(0.345);
+    expect(nElections, measured).toBeGreaterThan(1000);
+    // decisive results stay the norm
+    expect(nMajority / nElections, measured).toBeGreaterThan(0.50);
+    expect(nMajority / nElections, measured).toBeLessThan(0.70);
+    // blowouts are the exception
+    expect(n400 / nElections, measured).toBeGreaterThan(0.07);
+    expect(n400 / nElections, measured).toBeLessThan(0.18);
+    // the two-party system holds, and can be broken into
+    expect(nTopTwo / nElections, measured).toBeGreaterThan(0.85);
+    expect(nTopTwo / nElections, measured).toBeLessThan(0.99);
     // a party trailing in the popular vote rarely keeps a 400+ landslide
-    // (old model produced ~2x as many of these on the same seeds)
-    expect(nSubPlurality).toBeLessThan(12);
+    expect(nSubPlurality, measured).toBeLessThan(8);
+    // the SNP are still there decades on
+    snp.sort((a, b) => a - b);
+    expect(snp[Math.floor(snp.length / 2)]).toBeGreaterThan(15);
   });
 });
