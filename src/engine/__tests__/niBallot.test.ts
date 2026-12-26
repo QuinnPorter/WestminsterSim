@@ -208,7 +208,8 @@ describe('Northern Ireland at Westminster: a career', () => {
     nextStep(g, rng);
     const allowed = /^(min_|whip$|chiefWhip$|leader$|pps$)/;
     let shown = 0;
-    for (let turn = 0; turn < 250 && !g.gameOver; turn++) {
+    // the first choice every time can lead home to Stormont, which is another track
+    for (let turn = 0; turn < 250 && !g.gameOver && g.arena === 'uk'; turn++) {
       if (g.pendingElectionId) { acknowledgeElectionCore(g, rng); continue; }
       const card = g.currentCard;
       if (!card) { nextStep(g, rng); continue; }
@@ -220,7 +221,7 @@ describe('Northern Ireland at Westminster: a career', () => {
       expect(out, `${card.kind} outcome turn ${turn}`).not.toMatch(/\{[a-zA-Z]+\}|undefined/);
       if (g.pendingElectionId) { acknowledgeElectionCore(g, rng); continue; }
       continueCore(g, rng);
-      if (g.player.officeId) {
+      if (g.player.officeId && g.arena === 'uk') {
         expect(g.player.officeId, `office at turn ${turn}`).toMatch(allowed);
         expect(OFFICES[g.player.officeId].tier).toBeLessThanOrEqual(5);
       }

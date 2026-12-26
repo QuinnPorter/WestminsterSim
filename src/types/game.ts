@@ -319,12 +319,27 @@ export interface RegionalBallot {
   lastResult?: Partial<Record<PartyId, number>>;
 }
 
+/** what each party can count on at Westminster, under the weekly polls. It drifts
+ *  over the years on a stream of its own (engine/support.ts). */
+export interface PublicSupport {
+  shares: Partial<Record<PartyId, number>>;
+  /** the last quarter it was stepped to */
+  lastStep: GameDay;
+  rngState: number;
+  /** a realignment under way: one party losing ground to another, by quarters */
+  realignment?: { from: PartyId; to: PartyId; step: number; left: number };
+  /** when the last one began; they are years apart */
+  lastRealignment?: GameDay;
+}
+
 export interface PollingState {
   /** GB-wide shares, 0..1, sum ≈ 1 (NI parties excluded) */
   shares: Partial<Record<PartyId, number>>;
   lastUpdated: GameDay;
   /** the Northern Ireland ballot, present in the Commons */
   ni?: RegionalBallot;
+  /** the slow tide under the GB poll, present in the Commons */
+  support?: PublicSupport;
 }
 
 export interface PollSnapshot {

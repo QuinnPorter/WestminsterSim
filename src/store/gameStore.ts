@@ -19,6 +19,7 @@ import { PARLIAMENTS } from '../data/parliaments';
 import { polledPartiesForEra } from '../data/parties';
 import { canJump, jumpPartyOptions, jumpTargets, jumpToArena } from '../engine/arena';
 import { arenaPolledParties, pollSnapshot, restoreRegionalShares, seedNiBallot } from '../engine/polling';
+import { supportForOldSave } from '../engine/support';
 import { chamberOf } from '../data/chambers';
 import { speakAsChamber } from '../engine/chamberVoice';
 import { ArenaId, OfficeId, PartyId } from '../types/game';
@@ -212,6 +213,16 @@ export function migrateGameState(game: GameState): GameState {
       for (const r of Object.values(game.elections)) {
         if (r.arena === 'uk') r.voteShares = restoreRegionalShares(r.voteShares, commonsMap);
       }
+    }
+    // …and give the Commons, live or behind a devolved career, its tide of support
+    const commons = game.arena === 'uk' ? game.polling : game.dormant.uk?.polling;
+    if (commons && !commons.support) {
+      const last = Object.values(game.elections)
+        .filter((r) => r.arena === 'uk')
+        .sort((a, b) => b.date - a.date)[0]?.voteShares;
+      commons.support = supportForOldSave(
+        last ?? PARLIAMENTS[game.startEra].baselineShares, game.startEra, game.rngState, commons.lastUpdated
+      );
     }
   }
   // clear any "ghost" ministers carrying a cabinet title they no longer hold

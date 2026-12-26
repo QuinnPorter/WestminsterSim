@@ -45,6 +45,7 @@ import { yearOf, monthOf } from './clock';
 import { reconcileCommitteeChair } from './committeeChair';
 import { reconcileCaucus } from './wings';
 import { Rng, sideRng } from './rng';
+import { realignAfterDisgrace } from './support';
 import { seatsForMajorityIn } from './seats';
 
 /** a leader crowned without a real contest (a coronation or a squeezed-out challenger)
@@ -1494,6 +1495,7 @@ function runNpcChurn(state: GameState, rng: Rng): boolean {
           ? `${leaderName} resigns as ${role} amid scandal`
           : `${leaderName} resigns as ${role} after a collapse in the polls`,
       });
+      if (isGov) realignAfterDisgrace(state, party);
       // if it's the player's own party, they may stand; otherwise an NPC succeeds
       openLeadershipVacancy(state, rng, party);
       return true;

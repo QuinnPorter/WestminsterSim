@@ -5,6 +5,7 @@ import { chamberOf } from '../data/chambers';
 import { NI_POLLED, NI_WESTMINSTER } from '../data/niWestminster';
 import { normalisedShares } from '../generation/constituency';
 import { Rng } from './rng';
+import { stepSupport, supportFundamentals } from './support';
 import { SHARE_FLOOR, shiftVote } from './voteFlow';
 
 // ---------------------------------------------------------------------------
@@ -125,7 +126,8 @@ const MINOR_FUND_BLEND = 0.92;
  *  run away to overtake the main parties every time (they still can in a strong cycle). */
 const MINOR_FUND_CAP = 1.3;
 
-/** long-run "fundamentals" each party's polling reverts toward */
+/** long-run "fundamentals" each party's polling reverts toward in a chamber with no
+ *  tide of its own (the devolved ones; Westminster's are in support.ts) */
 function fundamentals(state: GameState): Partial<Record<PartyId, number>> {
   const last = lastElectionShares(state);
   const baseline = arenaBaseline(state);
@@ -217,8 +219,11 @@ function stepBallot(
 /** advance the polling random walk over elapsed days */
 export function updatePolling(state: GameState, rng: Rng, toDay: number): void {
   const from = state.polling.lastUpdated;
+  const tidal = (state.arena ?? 'uk') === 'uk' && !!state.polling.support;
+  if (tidal) stepSupport(state, arenaBaseline(state), arenaPolledParties(state), toDay);
   stepBallot(
-    state.polling.shares, arenaPolledParties(state), fundamentals(state),
+    state.polling.shares, arenaPolledParties(state),
+    tidal ? supportFundamentals(state, lastElectionShares(state), arenaPolledParties(state)) : fundamentals(state),
     state.government.governingParty, state.parliamentStart, rng, from, toDay,
     (state.arena ?? 'uk') === 'uk'
   );

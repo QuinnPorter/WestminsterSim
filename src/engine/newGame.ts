@@ -15,6 +15,7 @@ import { catchUpArena, startInNation, ukEraFor } from './arena';
 import { polledPartiesForEra } from '../data/parties';
 import { workingMajorityIn } from './seats';
 import { seedNiBallot } from './polling';
+import { seedSupport } from './support';
 import { newLeaderWarmth, stampOpeningBenches } from './wings';
 
 export interface CreationInput {
@@ -249,7 +250,8 @@ export function createNewGame(input: CreationInput): GameState {
     },
     // the GB poll, and alongside it Northern Ireland's own ballot on its own
     // stream, seeded from the career's seed without a draw
-    polling: { shares: { ...data.baselineShares }, lastUpdated: startDay, ni: niBallot },
+    polling: { shares: { ...data.baselineShares }, lastUpdated: startDay, ni: niBallot,
+      support: seedSupport(data.baselineShares, seed, startDay) },
     pollHistory: [{ day: startDay, shares: { ...data.baselineShares }, ni: { ...niBallot.shares } }],
     history: [
       {

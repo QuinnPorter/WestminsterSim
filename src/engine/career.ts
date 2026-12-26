@@ -23,6 +23,7 @@ import {
 import { buildExecutiveCard, collapseExecutive, resolveExecutiveCard } from './collapse';
 import { castContext } from './cast';
 import { calibratedPolling } from './polling';
+import { realignAfterDefeat, realignAfterDisgrace } from './support';
 export { offerableOffice } from './executive';
 import { recordLoChange, recordPmChange } from './tenure';
 export { recordLoChange, recordPmChange } from './tenure';
@@ -3226,6 +3227,8 @@ export function applyElectionAftermath(
   const govSeats = result.seats[newGov] ?? 0;
   state.government.majority = workingMajorityIn(result.seats, newGov, state.arena);
 
+  // a government thrown out after years in office may take its party down with it
+  if (newGov !== prevGov) realignAfterDefeat(state, prevGov, state.government.termsInPower ?? 1);
   // incumbent fatigue: count consecutive terms the same party has governed
   state.government.termsInPower = newGov === prevGov
     ? (state.government.termsInPower ?? 1) + 1
@@ -5721,6 +5724,7 @@ export function resolveForcedChoice(
       }
       if (reason === 'scandal') {
         if (choiceIndex === 0) {
+          if (playerIsPM(state)) realignAfterDisgrace(state, state.player.partyId);
           stripOffice(state, rng, 'resigned');
           gain('integrity', 4, 'Integrity');
           state.history.push({

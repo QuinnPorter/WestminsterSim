@@ -20,6 +20,7 @@ import { generateCharacter } from '../generation/characters';
 import { Rng, clamp } from './rng';
 import { isoToDay } from './clock';
 import { partyPollingShare, pollSnapshot, updatePolling } from './polling';
+import { realignAfterDefeat } from './support';
 import { initCalendar } from './calendar';
 import {
   closeOpenTenure, executiveInBeing, formExecutive, isJointExecutive, makePlayerDeputyFirstMinister,
@@ -406,6 +407,7 @@ function installNpcGovernment(
       });
     }
   }
+  if (governing !== prevGoverning) realignAfterDefeat(state, prevGoverning, gv.termsInPower ?? 1);
   gv.termsInPower = governing === prevGoverning ? (gv.termsInPower ?? 1) + 1 : 1;
   gv.loInheritedPolls = partyPollingShare(state, opposition) * 100;
 }

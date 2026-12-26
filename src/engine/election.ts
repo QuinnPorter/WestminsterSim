@@ -44,12 +44,12 @@ const MINOR_AMP_DAMP = 0.9;
 /** how much a real above-baseline swing is amplified into seats (the FPTP distortion).
  *  Lower = more proportional (seat share tracks vote share more closely). Trimmed for
  *  the Commons with the fitted seat map; the devolved chambers keep their own tuning. */
-const MAINSTREAM_AMP = 1.15;
+const MAINSTREAM_AMP = 1.1;
 const DEVOLVED_MAINSTREAM_AMP = 1.2;
 /** per-seat vote-share bonus for the national vote-leader — tips marginals their
  *  way so a clear lead crosses the majority line more often. Trimmed slightly so
  *  blowout 400+ majorities are a touch rarer without dampening ordinary leads. */
-const WINNER_BONUS = 0.006;
+const WINNER_BONUS = 0.005;
 /** how far one region departs from the national swing at a general election (sd of
  *  a party on 30%): a party can sweep the North West on a night it stalls in the
  *  South. The departures cancel out across the country, so the vote is unmoved. */
