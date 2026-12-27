@@ -1153,6 +1153,11 @@ function clearPlayerDeputyPM(state: GameState): void {
  *  fallen into opposition (a lost election, or a mid-term change of government), drop
  *  the overlay — you can never be a "shadow Deputy PM". Called each turn. */
 export function reconcilePlayerDeputy(state: GameState): void {
+  // nobody deputises for themselves: the head of government holds no deputy's post
+  if (playerIsLeader(state) && state.player.partyId === state.government.governingParty) {
+    clearPlayerDeputyPM(state);
+    return;
+  }
   if ((state.player.flags._isDeputyPM || state.player.flags._govOverlayOpen) && !playerInGovernmentBloc(state)) {
     const role = state.player.flags._isDeputyPM
       ? `the office of ${deputyPrefix(state.government.deputyTitle, state.arena ?? 'uk')}`
@@ -3070,6 +3075,7 @@ export function makePlayerLeader(state: GameState, rng: Rng, opts: { softMandate
     && party !== state.government.governingParty
     && executiveInBeing(state);
   if (juniorCoalition) reassignJuniorPartnerDeputy(state, party, 'player');
+  else clearPlayerDeputyPM(state); // a minister crowned unopposed never resigned to stand
   state.history.push({
     kind: 'roleChange', arena: state.arena ?? 'uk', date: state.day, officeId: 'leader', how: 'electedLeader',
     roleSide: currentRoleSide(state), partyId: state.player.partyId,

@@ -683,6 +683,9 @@ export function jumpToArena(
   state.player.officeId = null;
   state.player.officeSinceDay = null;
   clearCommitteeChair(state, 'leftChamber');
+  if (state.player.flags._isDeputyPM || state.player.flags._govOverlayOpen) {
+    state.history.push({ kind: 'deputyOverlay', date: state.day, action: 'end' });
+  }
   // a caucus stays behind, and a party other than your own has its own wings
   if (party !== natural) resetWing(state);
   else endCaucus(state);

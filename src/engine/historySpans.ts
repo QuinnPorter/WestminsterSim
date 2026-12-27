@@ -34,3 +34,17 @@ export function pairSpans<K extends PairedKind, S extends object>(
   if (current) spans.push(current);
   return spans;
 }
+
+/** Older versions left a deputy's title running after its holder became head of
+ *  government or moved to another chamber. End it on that day, in place. Idempotent. */
+export function closeStaleDeputySpans(history: HistoryEntry[]): void {
+  let open = false;
+  for (let i = 0; i < history.length; i++) {
+    const h = history[i];
+    if (h.kind === 'deputyOverlay') open = h.action === 'start';
+    else if (open && (h.kind === 'arenaChange' || (h.kind === 'roleChange' && h.how === 'becamePM'))) {
+      history.splice(i, 0, { kind: 'deputyOverlay', date: h.date, action: 'end' });
+      open = false;
+    }
+  }
+}
