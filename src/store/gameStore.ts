@@ -22,6 +22,7 @@ import { arenaPolledParties, pollSnapshot, restoreRegionalShares, seedNiBallot }
 import { supportForOldSave } from '../engine/support';
 import { chamberOf } from '../data/chambers';
 import { speakAsChamber } from '../engine/chamberVoice';
+import { closeStaleDeputySpans } from '../engine/historySpans';
 import { ArenaId, OfficeId, PartyId } from '../types/game';
 import { Rng } from '../engine/rng';
 import { useUiStore } from './uiStore';
@@ -228,6 +229,7 @@ export function migrateGameState(game: GameState): GameState {
   // clear any "ghost" ministers carrying a cabinet title they no longer hold
   // (e.g. an NPC the player displaced in an older save). Idempotent.
   reconcileCharacterOffices(game);
+  closeStaleDeputySpans(game.history);
   game.version = SAVE_VERSION;
   return game;
 }
